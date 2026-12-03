@@ -15,7 +15,7 @@
   <p>
     <a href="#-为什么做它四大核心理念">核心理念</a> ·
     <a href="#-三会话闭环与四阶段流水线">闭环架构</a> ·
-    <a href="#-右侧栏中文科研看板mcp-app">科研看板</a> ·
+    <a href="#-可视化与科研绘图双体系">可视化与绘图</a> ·
     <a href="#-六大按需技能">六大技能</a> ·
     <a href="#-五枚零依赖体检脚本">体检脚本</a> ·
     <a href="#-一分钟安装与升级">快速安装</a> ·
@@ -67,27 +67,38 @@ flowchart LR
 
 ---
 
-## 📊 右侧栏中文科研看板（MCP App）
+## 📊 可视化与科研绘图双体系
 
+### 1. 过程可视化：右侧栏中文科研看板（MCP App）
 内置纯 Python 标准库驱动的科研驾驶舱（[dashboard/server.py](dashboard/server.py) ＋ 离线预打包单文件 [dashboard/assets/dashboard.html](dashboard/assets/dashboard.html)，约 `584 KiB`），**用户侧零 `node_modules`、零额外依赖**：
 
 - **两处一键唤起**：右侧辅助栏 `+` 菜单打开**「科研看板」**（`aux_pane`），或在任意对话中说“打开科研看板 / 刷新科研驾驶舱”触发 `open_research_dashboard`（返回紧凑结构化概览与 3 行中文摘要）。
 - **4 阶段 × 12 里程碑交付门禁**：实时核对**立题查新 · 跑卡实验 · 写 `.tex` 稿 · 模拟审稿**全部真实产物与审计结果，未检测到产物一律标为未开始。
-- **双模式热力矩阵与健康时间线**：支持在**「实验臂 × 分片预计算矩阵」**与**「7 格红线检查热力格」**之间切换，并按时间展示 5 枚体检脚本历史通过率。
+- **双模式热力矩阵与健康时间线**：支持在**「实验臂 × 分片预计算矩阵」**与**「7 格红线检查热力格」**之间切换，并按时间展示 5 枚体检脚本历史通过率与双格式异常记录。
 - **只读白名单与 Holdout 绝对零泄露**：严格封禁 `/`、`$HOME`、`.ssh`/`.config` 等敏感目录及 `--record-holdout` / `--write-macros` / 无 fixture 联网 DOI；永远不读取盲测数据集正文，仅核对 `.research/holdout_access.jsonl` 账本元信息，混用即刻标红 `HOLDOUT_CONTAMINATION`。
+
+### 2. 成果可视化：论文科研绘图规范与四重程序质检
+结合 [`figure_and_reporting_stats.md`](skills/experiment-redline-audit/references/figure_and_reporting_stats.md) 与 [`audit_paper.py`](skills/experiment-redline-audit/scripts/audit_paper.py)，从“统计口径对齐、构图配色到成图字号校验”全程防错：
+
+- **统计可视化防坑规范**：覆盖 **CI vs PI 区别**、**重叠误差棒禁肉眼推论**、**按图型核查清单**（配对差值图优先、`Mean ± SD / SEM / 95% CI` 显式标注）、**LLM Agent 必须画成迭代闭环架构图**、色盲友好配色（Okabe–Ito / Viridis，严禁 `jet`/`rainbow`）、真实印刷字号 `>= 5pt` 与矢量可编辑字体（`svg.fonttype = 'none'`、`pdf.fonttype = 42`）。
+- **四道纯标准库插图体检命令**：
+  - `svg-check`：核对 SVG 标注数值与 `metrics.json` 完全一致；
+  - `svg-layout-check`：拦截越界截断、超栏宽、`> max` / `< 5pt` 过小字号及不安全外链脚本；
+  - `pdf-text-check`：解析 PDF 底层 `Tf`/`Tm`/`cm` 变换核验真实物理落纸字号；
+  - `fig-lint`：对绘图 `.py` 做 AST 静检，拦截彩虹色图、`< 300 DPI`、漏画误差棒与只导出 PNG 位图。
 
 ---
 
 ## 🧩 六大按需技能
 
-| 阶段 | 技能名称 | 核心解决什么问题 | 关键配套参考 |
+| 阶段 | 技能名称 | 核心解决什么问题（含实验与可视化） | 关键配套参考 |
 | :--- | :--- | :--- | :--- |
-| **01 立题** | [`research-novelty-and-framing-audit`](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、领域回代零数值初筛、三类伪创新反证与精读卡核验 | `audit_templates.md` / `proposal_and_antislop.md` / `notion_workspace_blueprint.md` |
-| **02 红线** | [`experiment-redline-audit`](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、0 算力双极点/零假设压测、统计功效与五维泛化披露 | `builder_preflight_checklist.md` / `figure_and_reporting_stats.md` / `test_redlines_template.py` |
-| **03 算力** | [`colab-gpu-experiment-ops`](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、G4/A100/H100 分流、`>=80%` 利用率调优、`*/25` 保活与指纹预计算 | 异常卡双格式记录与 24h 防回收迁移规程 |
-| **04 协作** | [`multi-session-research-ops`](skills/multi-session-research-ops/SKILL.md) | 三会话闭环创建、`GO_*`/`HOLD`/`STOP & FIX` 门禁、两轮熔断《分歧对照单》与省 Token 分级流 | `handoff_templates.md` / `recommended_workspace_layout.md` |
-| **05 写作** | [`paper-writing-and-polishing`](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排与 Results 八类瘦身 | `section_and_tone.md` / `submission_and_layout.md` |
-| **06 返修** | [`mock-review-and-rebuttal`](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | `review_and_rebuttal_playbook.md` / `templates/*.tex` |
+| **`01` 立题** | [`research-novelty-and-framing-audit`](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、领域回代零数值初筛、三类伪创新反证与精读卡核验 | `audit_templates.md` / `proposal_and_antislop.md` / `notion_workspace_blueprint.md` |
+| **`02` 红线与绘图** | [`experiment-redline-audit`](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、0 算力双极点/零假设压测、统计功效、**科研绘图配色/误差棒/矢量字号规范**与五维泛化披露 | `builder_preflight_checklist.md` / `figure_and_reporting_stats.md` / `test_redlines_template.py` |
+| **`03` 算力** | [`colab-gpu-experiment-ops`](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、G4/A100/H100 分流、`>=80%` 利用率调优、`*/25` 保活与指纹预计算 | 异常卡双格式记录与 24h 防回收迁移规程 |
+| **`04` 协作** | [`multi-session-research-ops`](skills/multi-session-research-ops/SKILL.md) | 三会话闭环创建、`GO_*`/`HOLD`/`STOP & FIX` 门禁、两轮熔断《分歧对照单》与省 Token 分级流 | `handoff_templates.md` / `recommended_workspace_layout.md` |
+| **`05` 写作与成图** | [`paper-writing-and-polishing`](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排、Results 瘦身与**图表文字一致性收口** | `section_and_tone.md` / `submission_and_layout.md` |
+| **`06` 返修** | [`mock-review-and-rebuttal`](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | `review_and_rebuttal_playbook.md` / `templates/*.tex` |
 
 ---
 
@@ -100,7 +111,7 @@ flowchart LR
 | **`audit_paper_card.py`** | 精读卡页码/结构定位分级（`page-grounded` / `structure-grounded` / `source-limited`）与漏图漏表检查 | 开题精读质量 |
 | **`audit_dataset.py`** | 样本重复 ID、跨切分泄露、平行对齐与 `.research/holdout_access.jsonl` 盲测零污染校验 | 数据隔离与封存 |
 | **`audit_stats.py`** | McNemar 精确检验、`power`（Connor 1987）、`null-check`（Rademacher + Clopper-Pearson）与按 `item_id` 聚类 Bootstrap | 显著性与缺臂拦截 |
-| **`audit_paper.py`** | `tex-sync`（JSON → `.tex` 宏防漂移）、`bib-check`（+ DOI 核验）、`svg-layout-check`、`pdf-text-check`、`fig-lint`、`consistency-sweep`、`claim-hygiene` | 图表排版与图文一致 |
+| **`audit_paper.py`** | `tex-sync`（JSON → `.tex` 宏防漂移）、`bib-check`（+ DOI 核验）、**`svg-check` / `svg-layout-check` / `pdf-text-check` / `fig-lint`**、`consistency-sweep`、`claim-hygiene` | **可视化成图质量**与图文一致 |
 | **`audit_rebuttal.py`** | 返修 `\RevisedExcerpt` / `\revtext` 与正稿逐字等价性、逐条数量对齐及标红版一致性校验 | 投稿返修打包 |
 
 <details>

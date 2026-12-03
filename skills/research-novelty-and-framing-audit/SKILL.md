@@ -1,156 +1,173 @@
 ---
 name: research-novelty-and-framing-audit
 description: >-
-  Audits research novelty, primary-text fidelity, logical coherence, and
-  engineering ROI before committing to a thesis, paper proposal, or compute
-  plan. Use when brainstorming or recommending research directions, switching
-  tracks, starting a new ML/LLM research project, conducting literature novelty
-  checks, positioning a new research direction, pivoting after literature
-  collisions, reviewing plan.md / research proposals, or evaluating publication
-  potential.
+  在写代码或上卡跑实验前，对研究选题的新颖性、文献原文忠实度、逻辑自洽性与工程性价比做严格体检。适用于：头脑风暴或推荐研究方向、换题/转方向、启动新 ML/LLM 课题、文献查新、判断撞车与破局、评审研究计划书（plan.md）或评估投稿潜力。
 ---
 
-# Research Novelty & Framing Audit
+# 研究新颖性与立题逻辑审计（去黑话大白话版）
 
-Stress-test research framing before writing code or running GPUs. The goal is
-to falsify weak novelty claims early, represent prior work with complete
-fidelity, and eliminate forced stitching.
+在写一行代码或烧一小时 GPU 算力之前，先把研究命题逼到墙角：尽早戳破虚弱的“伪创新”，不曲解前人工作，消灭生硬拼凑，也不用任何繁琐的 JSON 状态机或复杂代号。
 
-## Pre-Discussion Hard Gate — Search & Read Before Concluding
+---
 
-During **any** research-topic ideation, direction recommendation, or
-track-switching discussion:
+## 讨论前硬门禁 —— 先查先读，严禁未查先推
 
-1. **Mandatory Search + Primary-Text Read First**: Before presenting ranked
-   recommendations, gap claims ("X is still open"), or feasibility conclusions,
-   execute **Step 1 (Adversarial Multi-Angle Literature Search)** and **Step 2
-   (Primary-Text Deep Read of the 3–5 closest 12–24 month papers' Method,
-   Experiments, Ablations, and Limitations)** for **each** candidate direction.
-2. **Ban Memory-Only Pitches**: Never pitch, rank, or recommend "open /
-   high-ceiling / promising" tracks from parametric memory or high-level search
-   summaries alone.
-3. **Unverified Seed Rule**: If search/fetch tools are unavailable, or if the
-   user explicitly asks for raw brainstorming seeds *before* deep reading, label
-   every candidate `[UNVERIFIED SEED — NOT YET AUDITED]`, state exact unverified
-   boundaries, and **withhold** novelty, collision, priority, and feasibility
-   conclusions until Step 1 and Step 2 complete.
-4. **Kill-Early Discipline**: If primary-text inspection reveals a candidate is
-   already saturated (`DROP / TOO CROWDED`), report the verified collision
-   honestly instead of trying to salvage it by stacking qualifiers.
+在**任何**选题讨论、方向推荐或换题咨询中，必须守住四条底线：
 
-## Step 0 — Project Kickoff & Notion Notebook Setup (New Projects)
+1. **先搜后说、先读原文**：在给出任何方向排序、“某方向还是空白”或可行性判断之前，必须先对每个候选方向完成**多角度反向检索**与**近 12–24 个月最相似论文的原文核查**。
+2. **禁止仅凭记忆推荐**：严禁只凭大脑印象或几句搜索摘要，就推荐“高上限 / 蓝海 / 很有前景”的方向。
+3. **未核查想法必须显式标明**：若搜索工具受限，或用户明确要求先聊未经深读的灵感种子，必须给每条标上 `[尚未核查的灵感种子]` 并写明未验证边界，绝不下新颖性或可行性结论。
+4. **早发现早止损，否决与立项同等严谨**：如果原文核查发现方向已经撞车或能被已有工作直接推出，如实报告撞车证据，不要靠堆定语硬救；给出“彻底否决”结论必须和“批准立项”一样证据扎实。
 
-When starting a new ML/LLM research project (or before beginning an end-to-end
-audit cycle without an active project notebook):
+---
 
-1. **Request a blank Notion notebook**: Ask the user for a blank Notion page
-   URL or page ID to serve as the live research notebook. If the user prefers
-   local-only documentation or Notion MCP tools are unavailable, fall back
-   cleanly to local Markdown artifacts/files without blocking progress.
-2. **Plan with dedicated databases**: Once a Notion page is provided, fetch it
-   first, read `./references/notion_workspace_blueprint.md`, and structure the
-   notebook using **separate databases per content type** rather than one flat
-   text page:
-   - Create `研究工作日志与成果库` and `邻近文献原文精读台账` at kickoff.
-   - Create `实验与消融记录库` when the project progresses to Smoke / Pilot /
-     Full compute runs.
-3. **Log sequentially with timestamps**: Record every major milestone (kickoff,
-   multi-angle search, paper deep-read, logic/framing audit, plan review,
-   pivot/stop verdict) as a numbered row (`序号`) with a `YYYY-MM-DD HH:mm`
-   timestamp in `RICH_TEXT` (never `DATE` properties with colon keys; follow all
-   MCP serialization rules in `./references/notion_workspace_blueprint.md`).
+## 第零步 —— 新项目建账与工作笔记本初始化
 
-## Step 1 — Adversarial Multi-Angle Literature Search (Break Keyword Blind Spots)
+启动新的 ML/LLM 研究项目（或开启一轮完整的立题审计且尚无项目笔记）时：
 
-Search with the mindset of **trying to prove your idea already exists**, not
-confirming it is novel:
+1. **申请空白 Notion 页面或本地文档**：向用户索要一个空白 Notion 页面链接作为研究笔记本；若用户偏好纯本地 Markdown 文件或 Notion 工具不可用，平滑降级为本地 Markdown 文件，不阻塞进度。
+2. **按内容分库建账**：拿到 Notion 页面后先读取结构，参考 `./references/notion_workspace_blueprint.md` 按类型拆成独立数据库（不要全堆在一页纯文本里）：
+   - 立项初期建立：`研究工作日志与成果库` 和 `邻近文献原文精读台账`；
+   - 进入烟雾测试或正式实验时补充：`实验与消融记录库`。
+3. **按时间顺序留痕**：每次关键推进（建项、多角度检索、原文精读、立题审计、换向或停损结论）均记一条带 `序号` 与 `YYYY-MM-DD HH:mm` 时间戳的记录（遵守 `./references/notion_workspace_blueprint.md` 中的字段序列化规范）。
 
-1. Expand 3–4 cross-community synonym sets and negative-mechanism terms beyond
-   your own phrasing (e.g., `early abort`, `doomed`, `unsolvable`, `capability
-   boundary`, `prompt shift`, `brittle`, `invariant`, `self-evaluation`).
-2. Query both structured scholarly indexes (e.g., OpenAlex) and recent
-   preprints/proceedings (arXiv, ICLR, ACL, EMNLP, NeurIPS, ICML) across the
-   latest 12–24 months, and trace **lineage continuity** (e.g., 2024 → 2025 →
-   2026) to spot dead-end lines already superseded by native tool-use or newer
-   paradigms (anchor primary claims on peer-reviewed venues; label preprints as
-   secondary).
-3. Never rely on a single keyword cluster or self-coined terminology to declare
-   a gap open.
+---
 
-## Step 2 — Primary-Text Deep Read & Honest Reading Ledger (Zero Strawmanning)
+## 第一步 —— 三层拆解、切入方式矩阵与零数值初筛
 
-Never judge or dismiss competing papers from titles, snippets, or search
-summaries alone:
+先定清楚这次要发**普通期刊/会议论文**还是写**博士学位论文**，再把研究拆成三层逐级把关。**各层互不代偿**：大方向很宏大、工具很花哨、章节划分很漂亮，都救不活一个空洞的核心待验证命题。
 
-1. **Fetch primary texts**: For the 3–5 closest competing/SOTA papers, read the
-   actual Method, Experiments, Ablations, and Limitations sections in full.
-2. **Steel-man prior work**: Record each paper's exact setup, models, datasets,
-   strongest baselines beaten, and key ablations before identifying any gap.
-3. **Explicit Reading Ledger**: Maintain a transparent table separating what
-   sections were directly read from what sections were not read; never assert
-   that a prior paper "ignored X" or "blindly assumed Y" unless verified in its
-   text.
-4. **Context-Isolated Auditing & Secondary-Summary Verification**: When reading
-   multiple papers with AI assistance, audit each paper in a clean, isolated
-   context (to avoid sycophantic confirmation bias across long conversations),
-   and verify any numbers, formulas, or attributions from meeting notes or
-   secondary summaries against the primary PDF/transcript before citing.
+### 1.1 成果类型与三层拆解（层层独立，互不代偿）
 
-## Step 3 — Six Framing & Logic Redline Checks (Kill Forced Stitching)
+- **先定成果目标**：
+  - **期刊/会议论文（单一核心贡献）**：全篇只围绕一个能自圆其说的核心贡献展开，其余定理、算法或实验都只能做它的附属支撑，严禁暗藏第二条并列主线。
+  - **博士学位论文（三个有机联动章节）**：需要划出三个互不重叠的子问题，且存在“前一章的输出正好成为后一章输入”的清晰逻辑依赖。
+- **三层逐级拆解**：
+  1. **研究大方向**：整个研究的目标、研究对象、核心矛盾、关键对比基线以及连续文献脉络，是否已经被别人整体做完？大方向如果已被别人整体占住，后面几层全白搭。
+  2. **具体小问题**：在确认可做的大方向里，划出一个边界清楚、范围适中（比大方向窄，但比单个具体命题宽）、数据与算力都能落地的子领域。
+  3. **核心待验证命题（已知条件 → 未解决瓶颈 → 我的核心改进）**：
+     - **已知条件**：当前最接近、最强、且实验或证明口径已经核实清楚的已有成果；
+     - **未解决瓶颈**：这套已有成果内部还没闭合的推理链条、适用边界或因果识别缺口；
+     - **我的核心改进**：只针对这个未解决瓶颈的最小实质增量——不能靠简单换个变量名、加几个常见约束、换个基线或把两篇现成论文拼起来就推导出来，并且必须预先写好“什么情况下算失败退出”。
+- **把“工具手段”和“核心命题”分开**：列明哪些东西只是借用的标准方法、指标或工程技巧，哪些才是核心待验证命题真正不可替代的机制。方法再新，救不活被别人占掉的核心命题；反过来，用成熟老工具做出真正的新结论，照样成立。
 
-Inspect the proposal against six hard tests:
+### 1.2 创新切入方式 × 成果形式矩阵（锁定主路径）
 
-1. **Single-Tension Test**: Does the plan revolve around one coherent core
-   question? Reject plans that stitch together weakly related pillars solely to
-   satisfy a project label, dodge a collision by adding qualifiers, or reuse
-   existing repo utilities.
-2. **Invariance vs. Adaptation Ground-Truth Check**: Whenever claiming a model or
-   router should remain "invariant" under prompt wrappers/perturbations, verify
-   whether each wrapper preserves or alters the true optimal answer/policy
-   (never conflate meaning-preserving surface noise with functional constraints
-   or few-shot examples that genuinely change task difficulty).
-3. **Feasibility, Free-Baseline & Construct Check**:
-   - Identify every **zero-extra-cost baseline** from the same forward pass
-     (e.g., paired logits, entropy, margins) and verify cross-family features are
-     dimension-compatible and read at semantically valid token positions.
-   - Calculate full-grid compute under the actual inference stack (continuous
-     batching vs. padded batching, tail-length truncation) and check real-world
-     engineering ROI rather than offline metric gaming.
-4. **Falsifiable Micro-Pilot Gate**: For any unverified pain point, define a
-   small, fast falsification pilot (e.g., 200–400 items, a few GPU-hours) with
-   a pre-registered decision tree and stop-loss condition; verify all gate
-   metrics via 0-compute extreme-positive and paired-null simulations first.
-5. **Construct Definition, Abstraction Isolation & Attribution Check**:
-   - Replace vague adjectives ("strong/weak", "hard/easy") and deployment-location
-     proxies ("local vs. cloud API") with measurable interface/capability terms.
-   - Separate **cost reduction**, **same-capability accuracy gain**, and **0→1
-     compositional functionality**; verify at the exact abstraction layer and
-     confirm gains are not misattributed to deterministic external parsers/tools
-     solving the task for the models.
-   - Derive theoretical preconditions and failure boundaries **Top-Down** before
-     generalizing from Bottom-Up empirical sweeps (guard against sample
-     coincidence), and ban decorative formalism (e.g., invoking category theory
-     or Turing completeness without real proofs).
-6. **Negative-Boundary Lock & Experiment Freeze (Mid/Late-Stage Discipline)**:
-   When de-leaked evaluations and fair equal-compute baselines repeatedly expose
-   strong negative boundaries across core regimes, prioritize **freezing
-   experimental scope** and pivoting the thesis framing from *universal SOTA
-   superiority* to *scoped operational boundaries and failure anatomy* rather than
-   spawning endless patch experiments to rescue an overclaimed narrative.
+每个核心待验证命题必须锁定**唯一主切入方式**与**唯一主成果形式**（可以标注次要辅助方向，但不能用次要方向来逃避主路径的硬性验证责任）：
 
-## Step 4 — Sober Go / Pivot / Drop Deliverable
+- **创新切入方式（新知识从哪里来）**：
+  1. **填补空白**：把相邻文献的对象、信息边界、方法、目标、条件、结论和基线逐项对齐后，确实仍有一块关键知识没人承担（不能只说“我没搜到”或直接抄别人论文末尾的未来工作）。
+  2. **纵深突破**：站在已经成熟的理论或技术前沿上，把原有方法的理论极限、正反边界、核心瓶颈或同预算性能再往前实质推进一步（普通调参不算）。
+  3. **新问题落地**：把成熟理论或成熟方法真正落到一个新问题上，完成新对象建模、原假设何时成立/失效的检验、识别设计或新领域专属结论。
+- **成果形式（最终必须交付什么）**：
+  1. **新理论**：给出精确数学定义、条件与量词、正式命题、完整证明责任、最小正反例证人，以及与相近理论的本质差异。
+  2. **成熟理论迁移**：给出源理论到新对象的严谨对应关系，证明原假设在新领域是否成立、需要怎样修正或何处失效，产出不能直接从源理论读出的新结论与退出边界。
+  3. **新算法**：给出清晰伪代码、时间与资源复杂度合同、起效机制说明、同预算公平基线对比、消融实验以及明确的失败止损门。
+  4. **算法深化**：指明原算法的真实瓶颈、改动的核心变量与收益机制、防止退化的保护约束、同预算下的稳定胜出以及退出条件。
 
-Use the structured templates in `./references/audit_templates.md` (Multi-Angle
-Search Log, Primary-Text Reading Ledger, and Ten-Point Framing Checklist) and
-report concisely without hype or inflated venue promises:
+#### “领域词回代”反平凡测试（专查“新问题落地 / 成熟理论迁移”）
 
-1. **Collision Matrix & Primary-Text Reading Ledger** (exact papers, venues,
-   verified claims, and unread boundaries).
-2. **Logic & Feasibility Fractures** (any stitched pillars, invariance errors,
-   dimension mismatches, or compute bottlenecks).
-3. **Conditioned Venue Assessment** (explicitly distinguish upside vs. baseline
-   vs. null outcomes; never promise top-tier acceptance before pilot data).
-4. **Explicit Verdict**: `PROCEED TO MICRO-PILOT`, `NARROW & REFRAME`, `PIVOT DOMAIN`, or `DROP`, with the smallest falsifying next step (or verified kill rationale).
-5. **Notion Sync (if configured)**: Sync verified paper entries into
-   `邻近文献原文精读台账` and append the numbered, timestamped
-   (`YYYY-MM-DD HH:mm`) audit milestone to `研究工作日志与成果库`.
+凡是把成熟理论或技术用到新领域的选题，必须做一次**领域词回代检验**：把你方案里所有新领域的专有名词，全部替换回原来那个老领域的术语。如果替换回去之后，所有定义、推导步骤和核心结论完全一模一样，或者本质上只是把现成开源软件/模型拿来跑一遍新数据报个分，就属于**机械套用**，直接判定不成立，严禁立项。
+
+### 1.3 立项前零数值初筛（严禁跑分摸底提前偷跑）
+
+在写任何评测脚本、跑任何小规模数值实验之前（这步位于 `experiment-redline-audit` 里的零算力公式与随机压测之前），必须先过**立项前零数值初筛**：
+
+- **零数值铁律**：初筛只核对文献脉络、概念边界、切入方式与成果形式的配套责任，**严禁产生任何数值输出**（不允许跑“顺手测一下”的小脚本、参数扫描或摸底分数）。凡是在立题锁定前偷偷跑出来的数值，永久只算探索期参考数据，严禁写进冻结正文或主结果表。
+- **范围边界分工**：本阶段只写清楚**计划内覆盖范围与计划外排除边界**；实验跑完之后的五维泛化性披露表（模型家族、架构、规模、任务、部署条件）留到实验审计与收稿阶段再填，不放进立题审计里。
+
+---
+
+## 第二步 —— 反向查新、按层深读与口径核对
+
+查新不是为了证明“全世界只有我想到了”，而是**千方百计找证据证明“这个想法其实早就有人做过”**。
+
+### 2.1 跨社区反向检索与演化脉络排查
+
+1. 跳出自己的习惯用词，扩展 3–4 组跨领域同义词和负向机制词（如早停、无解、能力边界、提示词偏移、脆弱性、不变性、自我评估等）。
+2. 同时检索结构化学术数据库（OpenAlex、Semantic Scholar、DBLP、ACL Anthology）以及近 12–24 个月的顶会与预印本（arXiv、ICLR、ACL、EMNLP、NeurIPS、ICML），并顺着近两年时间线（2024 → 2025 → 2026）检查该路线是不是已经被更原生的工具调用或新范式淘汰。
+
+### 2.2 按层控制阅读深度与三栏《危险撞车论文表》
+
+阅读深度必须匹配当前正在审的那一层，严禁一上来盲目下载几十篇全文硬啃：
+
+1. **查“研究大方向”时**：只看论文标题、元数据与摘要，**零全文深读**；先弄清谁在做、连续脉络怎么走。
+2. **筛“具体小问题”时**：对最危险的撞车候选逐篇试读，产出**三栏《危险撞车论文表》**：
+   - `对手实际做到了哪一步` | `他已经把哪种浅层想法堵死了` | `吸收它之后露出了什么更深的问题`
+   只要三栏里有空白，就说明还没读透，不能拿“我下载了多少篇 PDF”充数。
+3. **定“核心待验证命题”时**：只对最终锁定的少数几篇最强近邻论文与关键反例论文，做**带着问题找答案的原文深读**（精读方法、实验设置、消融、局限和附录证明）。先列明“哪几件事发生会直接否决我的命题”，再带着具体问题去原文里抓对应数字与定理，不写漫无目的的读后感。
+
+### 2.3 关键文献撤稿/勘误核查与“预印本预警 vs 正式发表否决”
+
+在让任何一篇重要基线或相似论文承担立论基石或否决职责前，先过两道关：
+
+1. **关键文献撤稿与勘误核查**：交叉核对它的 DOI 是否一致、出版状态是否属实、是否已被**撤稿（Retraction）**、是否有影响核心结论或数字的**勘误（Erratum）**。已被撤稿的论文不得用作基线或判死依据；存在关键勘误的必须如实记入台账。
+2. **预印本只作预警，正式发表才可彻底否决**：
+   - 只有在期刊、官方会议论文集或出版社页面**正式发表**的同行评审论文，配合原文深读与边界追问，才有资格作为彻底否决当前选题的终局依据。
+   - **未正式发表的预印本**（如 arXiv、OpenReview 投稿、尚未正式刊出的录用稿），哪怕读到附录证明，也只作**预警提示**（提醒风险极高、阻止过早拍板锁定、要求继续追踪后续正式发表版本），绝不能仅凭一篇预印本就直接给选题判死刑。
+
+### 2.4 四栏《结果口径核对表》与“先证据、再推理、后结论”
+
+精读核心近邻的实验或定理时，必须填写**四栏《结果口径核对表》**，不把作者摘要里的宣传话当成事实：
+
+1. **正式定义**：原文里的数学符号、估计目标、前提条件与量词范围到底是什么；
+2. **实际实验条件**：究竟测的是哪个实验组、有没有提前泄露标准答案、是不是同预算对比、用的是什么配置；
+3. **对比基线与分母**：到底在和“单个最好模型”“上帝视角上限”“平均水平”还是“同成本方法”比，分母是什么；
+4. **原表重算 vs 作者摘要**：把表格里的原始数字亲自拿出来重算一遍差值、比例或提升幅度，对照正文总结有没有夸大。
+
+> **冲突处理铁律**：一旦表格原数重算与作者总结文字打架，**绝不揣测作者意图**，一律按现有证据共同支持的**最保守陈述**采信，并把矛盾处明确记下来。
+
+所有撞车与新颖性结论，一律严格按照**「先证据 → 再推理 → 后结论」**的顺序书写：先给出原文页码/章节位置和具体数字或定理原文，再写逻辑推导过程，最后才下判断。AI 辅助多篇精读时，每篇论文尽量隔离上下文独立核查，防止顺从偏见；任何来自二手总结的数字和公式，引用前必须回原文核对。
+
+---
+
+## 第三步 —— 深度边界追问、证伪优先与立题六项红线
+
+### 3.1 遇到强撞车论文：往深处追问 6 个边界问题
+
+当一篇强撞车论文已经覆盖了你原本想做的自然命题时，最危险的反应有两种：一是马上往旁边缩进人家没做的那一小块边角，二是换套名词假装不相关。正确做法是钻进对手的证明或机制内部，追问这 **6 个边界问题**：
+
+1. **隐含前提**：对手的证明或算法，是不是悄悄依赖了某条他自己都没明说、也没检验过的结构假设？
+2. **覆盖范围**：对手这套机制真正能覆盖哪些输出或现象？有没有机器暗示可达、但实际落在他覆盖范围之外的区域？
+3. **逆命题失效点**：充分条件成立了，那反过来（必要性或逆命题）是在哪一层断掉的？断掉的地方暴露了什么？
+4. **极端退化情况**：取等号、空输入、零干扰或临界状态下，对手的结论会出现什么退化或异常？
+5. **核心引理极限**：对手最关键的那一步推导或核心步骤，本质上还能不能再往前多推一步？
+6. **停在这是本质限制还是技术没做下去**：对手止步于此，是因为规律本身决定了做不到，还是当时的技术手段没打通？
+
+**警惕五种“假追问”**：把老方法换个新数据集或应用场景、直接把论文末尾的局限性（Limitations）翻译成自己的贡献、在人家方法外头加一层常规噪声或在线设置、换套术语重新命名、一被覆盖就立刻退缩成补集。只有把上面 6 个边界问题全部追问到底仍找不到内部开口，才允许决定缩窄或放弃。
+
+### 3.2 证伪优先台账与杀灭三种常见“换壳拼接”写法
+
+一个选题在获准立项之前，必须先过**主动证伪台账**：立项存活是因为各种推翻尝试都失败了，而不是因为“碰巧没看见碰撞”。
+
+1. **至少完成三类主动证伪尝试**（并在台账中写清为何没能击垮当前方案）：**直接撞车排查**（有没有人直接做过）、**机械推导排查**（能不能由近邻结果加约束/换分母直接推出）、**换名重包装排查**（是不是只是术语改写）。
+2. **杀灭三种常见“换壳拼接”写法**（尤其对算法类或混合类课题）：不要只挑一个最弱的“稻草人组合”比一比就宣布创新。必须把近邻论文构造成以下三种最强拼接方式，并从**整体输入输出映射**上证明它们不等于你的方法（不能靠缺某个非核心字段就报错来硬凑差异）：
+   - **事后贴标签**：直接把近邻论文的方法跑完，只在输出结果后面贴个新标签、加道阈值或做层过滤；
+   - **仅扩字段格式**：只是在输出格式里加了几个新字段，底层的判断依据还是直接沿用近邻论文的逻辑；
+   - **换个名字重包装**：把近邻论文里的对象、角色或对应关系对调一下、改个名字，核心映射机制并没有变。
+   只要这三种“换壳拼接”有任何一种还没试着推翻、或者依然能等价替代你的方法，就不准锁定立项。
+
+### 3.3 立题与逻辑六项红线核查
+
+1. **单一核心矛盾测试**：方案必须围绕一个紧密自洽的核心问题展开，拒绝为了凑项目标签、躲撞车加定语或复用旧仓库代码而硬拼多个弱相关模块。
+2. **“保持不变”真实性核查**：凡是声称模型应对某类扰动保持不变时，必须先核实该扰动是否真的没有改变问题的最优解，绝不能把改变约束条件或提供有效提示的变化当成纯表面噪声。
+3. **零额外成本基线、维度与真实算力核查**：白盒特征或探针方法必须与同一次前向传播免费可得的基线（如输出概率差、熵、置信度间隔）正面对比；跨模型迁移必须核对隐藏层维度与取词位置；按真实推理引擎（连续批处理、长尾截断）核实全量算力与真实部署性价比。
+4. **可证伪微型试点门禁**：给尚未验证的痛点设计小而快的预先注册试点，写明明确的止损退出条件，并交给 `experiment-redline-audit` 执行零算力代数展开与随机零假设压测后再上卡。
+5. **概念清晰、抽象隔离与归因洁癖**：禁用“强/弱”“难/易”等不可度量形容词和“本地 vs 云端”等部署代词；严格区分降成本、同能力提准和从无到有的新功能，防止把外部规则或工具解出的效果算到模型头上；先做自上而下的理论边界推导，再做实验扫雷，禁止无实质证明的装饰性数学术语。
+6. **中后期负边界锁定与冻结止损**：若去泄露、同预算公平对比反复暴露强阴性边界，优先冻结实验范围，把论文主线收敛为“清晰的能力边界与失效机理剖析”，严禁不停打补丁加做实验。
+
+---
+
+## 第四步 —— 冷静交付立题报告（否决与立项同等严密）
+
+按 `./references/audit_templates.md` 输出干净、不吹嘘的审计报告：
+
+1. **成果类型、三层状态与路径锁定**：写清期刊或博士架构、三层各自过关情况、锁定的主切入方式与主成果形式（以及“领域词回代”和“零数值初筛”结论）。
+2. **撞车清单、撤稿核查、结果口径表与原文精读台账**：按**「先证据 → 再推理 → 后结论」**顺序呈现，严格区分“正式发表论文”与“预印本预警”。
+3. **6 个边界追问、证伪台账与三种“换壳拼接”排查结论**：说明为何当前方案未被直接占领、机械推出或换壳替代。
+4. **计划范围、逻辑漏洞与分级期刊预期**：明确计划内适用范围与排除边界；按理想 / 基准 / 零结果三种情景客观评估去向，严禁在试点数据出来前许诺顶会/顶刊录用。
+5. **明确裁决（坚持否决与立项同等严密）**：
+   - **批准进入微型试点**：仅在通过零数值初筛、证伪台账与三种换壳拼接排查后授予；
+   - **继续收窄或重整思路 / 更换具体小问题**：暂缓烧卡，写清最小下一步验证动作；
+   - **彻底否决（撞车退回或机械可推）**：**与批准立项享有完全同等的学术地位与严密门槛**。必须基于**正式发表论文**给出确凿的直接覆盖证据或机械推导链条，确认 6 个边界问题已追问穷尽，并附带完整可复用的收尾结论（撞车脉络总结、可推导路径、修正后的科研或工程决策建议），绝不敷衍。
+6. **同步研究笔记本（如已配置）**：把核实过的论文同步到 `邻近文献原文精读台账`，并在 `研究工作日志与成果库` 追加带序号与 `YYYY-MM-DD HH:mm` 时间戳的审计结论。

@@ -1,0 +1,164 @@
+"""Self-tests for multi-session-research-ops protocol invariants and templates."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SKILL_PATH = REPO_ROOT / "skills" / "multi-session-research-ops" / "SKILL.md"
+HANDOFF_PATH = (
+    REPO_ROOT
+    / "skills"
+    / "multi-session-research-ops"
+    / "references"
+    / "handoff_templates.md"
+)
+
+
+def _extract_section(text: str, heading_prefix: str) -> str:
+    pattern = re.compile(
+        rf"^## {re.escape(heading_prefix)}.*?(?=^## |\Z)",
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    match = pattern.search(text)
+    assert match is not None, f"Missing section starting with '## {heading_prefix}'"
+    return match.group(0)
+
+
+def test_handoff_templates_fence_invariants():
+    text = HANDOFF_PATH.read_text(encoding="utf-8")
+    bash_blocks = re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL)
+    assert len(bash_blocks) == 3
+
+    python_fences = re.findall(r"```python\n(.*?)\n```", text, flags=re.DOTALL)
+    assert len(python_fences) == 0
+
+    py_snippets: list[str] = []
+    for block in bash_blocks:
+        py_snippets.extend(re.findall(r"python3 -c '\n(.*?)\n'", block, flags=re.DOTALL))
+    assert len(py_snippets) == 4
+
+
+def test_handoff_templates_section_e_substantive_signoff():
+    text = HANDOFF_PATH.read_text(encoding="utf-8")
+    sec_e = _extract_section(text, "(e)")
+
+    assert "```bash" not in sec_e
+    assert "```python" not in sec_e
+    text_blocks = re.findall(r"```text\n(.*?)\n```", sec_e, flags=re.DOTALL)
+    assert len(text_blocks) == 1
+    body = text_blocks[0]
+
+    for gate_tag in (
+        "GO_PLAN",
+        "GO_SMOKE",
+        "GO_FULL",
+        "GO_CLOSEOUT",
+        "CONDITIONAL",
+        "STOP & FIX",
+    ):
+        assert gate_tag in body
+
+    # 4 substantive sign-off questions + Stage-0 adaptation
+    assert "Q1" in body and "数据与产物真实性" in body
+    assert "Stage-0" in body and "前置输入与问题边界核对" in body
+    assert "Q2" in body and "基线执行与参数等价性" in body
+    assert "基线公平性与预算核对" in body
+    assert "Q3" in body and "EXACT" in body and "NARROWER" in body
+    assert "Q4" in body and ">= 1" in body and "file:line" in body and "SHA-256" in body
+
+    # Scope Lock & User Ruling & artifact immutability & plain-language rule
+    assert "通俗直白的简体中文大白话" in body
+    assert "正式论文" in body
+    assert "origin=missed_p0" in body
+    assert "Non-Blocking Note" in body
+    assert "user_quote" in body
+    assert "scope_locked" in body
+    assert "required_claim_disclosure" in body
+    assert "*_response.md" in body
+
+
+def test_handoff_templates_section_f_deadlock_and_user_ruling():
+    text = HANDOFF_PATH.read_text(encoding="utf-8")
+    sec_f = _extract_section(text, "(f)")
+
+    assert "```bash" not in sec_f
+    assert "```python" not in sec_f
+    text_blocks = re.findall(r"```text\n(.*?)\n```", sec_f, flags=re.DOTALL)
+    assert len(text_blocks) == 1
+    body = text_blocks[0]
+
+    assert "Finding ID" in body
+    assert "2" in body and "STOP & FIX" in body
+    assert "FROZEN" in body and "HOLD" in body
+
+    # 4 mandatory Disagreement Sheet fields
+    for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
+        assert field in body
+    assert "0-compute" in body
+    assert "CONDITIONAL (NARROWER)" in body
+    assert "User Ruling" in body
+
+    # User Ruling integrity guardrails
+    assert "user_quote" in body
+    assert "继续推进" in body and "尽快" in body
+    assert "scope_locked" in body
+    assert "required_claim_disclosure" in body
+    for redline in (
+        "data leakage",
+        "fabricated/altered metrics",
+        "invalid statistical口径",
+        "undisclosed truncation or limitations",
+    ):
+        assert redline in body
+
+
+def test_skill_md_preserves_models_and_enforces_phase1d_rules():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+
+    # Preserved model & dispatch invariants
+    assert "gemini-4-hydrogen-high" in skill_text
+    assert "Hydrogen High" in skill_text
+    assert "gemini-4-neon-high" in skill_text
+    assert "Neon High" in skill_text
+    assert "Priority-Ordered Parallel Subagent Dispatch" in skill_text
+    assert "P0" in skill_text and "P1" in skill_text and "P2" in skill_text
+
+    # Working language & plain-language rule & reviews/*.md immutability
+    assert "简体中文" in skill_text
+    assert "Simplified Chinese" in skill_text
+    assert "通俗直白的简体中文大白话" in skill_text
+    assert "直到最后撰写正式论文阶段" in skill_text
+    assert "reviews/*.md" in skill_text
+    assert "read-only" in skill_text
+    assert "*_response.md" in skill_text
+
+    # 4-question substantive sign-off gate
+    for marker in ("Q1", "Q2", "Q3", "Q4", "EXACT", "NARROWER", "file:line", "SHA-256"):
+        assert marker in skill_text
+    assert "GO_PLAN" in skill_text
+    assert "GO_SMOKE" in skill_text
+    assert "GO_FULL" in skill_text
+    assert "GO_CLOSEOUT" in skill_text
+
+    # Scope Lock & 2-round Deadlock Breaker & User Ruling guardrails
+    assert "origin=missed_p0" in skill_text
+    assert "Non-Blocking Note" in skill_text
+    assert "git diff" in skill_text
+    assert "Finding ID" in skill_text
+    assert "2 consecutive `STOP & FIX` rounds" in skill_text
+    assert "分歧对照单" in skill_text
+    for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
+        assert field in skill_text
+    assert "user_quote" in skill_text
+    assert "scope_locked" in skill_text
+    assert "required_claim_disclosure" in skill_text
+    assert "继续推进" in skill_text and "尽快" in skill_text
+    for redline in (
+        "data leakage",
+        "fabricated/altered metrics",
+        "invalid statistical口径",
+        "undisclosed truncation or limitations",
+    ):
+        assert redline in skill_text

@@ -9,21 +9,34 @@ Checks:
   3. Parallel corpus alignment (--parallel SRC TGT): missing/duplicate ID
      suffixes, missing pairs, and answer label mismatches after stripping the
      leading "<dataset>/" ID prefix.
+  4. Append-only Holdout Access Ledger (--record-holdout / --check-holdout):
+     records dataset SHA-256 access by run_kind and refuses confirmatory reuse
+     (confirm / final_eval) if the same SHA-256 was previously accessed in
+     explore / smoke / tune (HOLDOUT_CONTAMINATION).
 
 Exits with code 1 if any redline violation is found (malformed JSON, missing/null/duplicate
-IDs, cross-split overlap, missing parallel pairs, or parallel label mismatches).
+IDs, cross-split overlap, missing parallel pairs, parallel label mismatches, or
+holdout contamination).
 Sparse strata emit warnings without hard-failing.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+EXPLORE_RUN_KINDS = frozenset({"explore", "smoke", "tune"})
+CONFIRMATORY_RUN_KINDS = frozenset({"confirm", "final_eval"})
+ALLOWED_RUN_KINDS = EXPLORE_RUN_KINDS | CONFIRMATORY_RUN_KINDS
+DEFAULT_HOLDOUT_LEDGER = Path(".research/holdout_access.jsonl")
 
 
 def _norm_text(s: str) -> str:
@@ -350,6 +363,119 @@ def audit_parallel(
     }
 
 
+def _compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_holdout_ledger(ledger_path: Path) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
+    if not ledger_path.exists():
+        return [], []
+    rows, errors = _load_jsonl(ledger_path)
+    valid_rows: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows, start=1):
+        sha = row.get("dataset_sha256")
+        rk = row.get("run_kind")
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha.lower()):
+            errors.append((idx, "Invalid or missing dataset_sha256 in ledger"))
+            continue
+        if rk not in ALLOWED_RUN_KINDS:
+            errors.append((idx, f"Invalid run_kind in ledger: {rk!r}"))
+            continue
+        norm_row = dict(row)
+        norm_row["dataset_sha256"] = sha.lower()
+        valid_rows.append(norm_row)
+    return valid_rows, errors
+
+
+def check_or_record_holdout(
+    *,
+    ledger_path: Path,
+    dataset_sha256: str,
+    split: str,
+    run_kind: str,
+    note: str,
+    record: bool,
+) -> dict[str, Any]:
+    """Check (and optionally append to) the append-only holdout access ledger."""
+    norm_sha = dataset_sha256.strip().lower()
+    if not SHA256_RE.fullmatch(norm_sha):
+        return {
+            "ledger": str(ledger_path),
+            "dataset_sha256": dataset_sha256,
+            "run_kind": run_kind,
+            "status": "INVALID_DATASET_SHA256",
+            "recorded": False,
+            "passed": False,
+        }
+    if run_kind not in ALLOWED_RUN_KINDS:
+        return {
+            "ledger": str(ledger_path),
+            "dataset_sha256": norm_sha,
+            "run_kind": run_kind,
+            "status": "INVALID_RUN_KIND",
+            "recorded": False,
+            "passed": False,
+        }
+
+    existing, ledger_errors = _load_holdout_ledger(ledger_path)
+    if ledger_errors:
+        return {
+            "ledger": str(ledger_path),
+            "dataset_sha256": norm_sha,
+            "run_kind": run_kind,
+            "status": "MALFORMED_LEDGER",
+            "ledger_errors": ledger_errors[:10],
+            "recorded": False,
+            "passed": False,
+        }
+
+    prior_explore = [
+        entry
+        for entry in existing
+        if entry["dataset_sha256"] == norm_sha and entry["run_kind"] in EXPLORE_RUN_KINDS
+    ]
+    if run_kind in CONFIRMATORY_RUN_KINDS and prior_explore:
+        return {
+            "ledger": str(ledger_path),
+            "dataset_sha256": norm_sha,
+            "split": split,
+            "run_kind": run_kind,
+            "status": "HOLDOUT_CONTAMINATION",
+            "prior_exploratory_count": len(prior_explore),
+            "prior_exploratory_sample": prior_explore[:5],
+            "recorded": False,
+            "passed": False,
+        }
+
+    entry = {
+        "dataset_sha256": norm_sha,
+        "split": split,
+        "run_kind": run_kind,
+        "timestamp": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "note": note,
+    }
+    if record:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with ledger_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    return {
+        "ledger": str(ledger_path),
+        "dataset_sha256": norm_sha,
+        "split": split,
+        "run_kind": run_kind,
+        "status": "RECORDED" if record else "CLEAN",
+        "prior_exploratory_count": len(prior_explore),
+        "recorded": record,
+        "entry": entry if record else None,
+        "passed": True,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Audit JSONL datasets for scientific redlines.")
     ap.add_argument("--input", type=Path, help="Single JSONL file to audit.")
@@ -360,11 +486,33 @@ def main() -> int:
     ap.add_argument("--label-field", default="answer")
     ap.add_argument("--stratum-field", default="difficulty")
     ap.add_argument("--min-stratum-frac", type=float, default=0.05)
+    ap.add_argument("--record-holdout", action="store_true", help="Append a holdout access record to the ledger.")
+    ap.add_argument("--check-holdout", action="store_true", help="Check holdout ledger for contamination without appending.")
+    ap.add_argument("--holdout-ledger", type=Path, default=DEFAULT_HOLDOUT_LEDGER, help="Holdout ledger JSONL path.")
+    ap.add_argument("--dataset-file", type=Path, help="Dataset file whose SHA-256 is recorded/checked.")
+    ap.add_argument("--dataset-sha256", help="Explicit 64-char hex dataset SHA-256.")
+    ap.add_argument("--split", default="", help="Dataset split name (e.g., dev, test, holdout).")
+    ap.add_argument(
+        "--run-kind",
+        choices=sorted(ALLOWED_RUN_KINDS),
+        help="Run kind: explore | smoke | tune | confirm | final_eval.",
+    )
+    ap.add_argument("--note", default="", help="Optional note for the holdout ledger entry.")
     ap.add_argument("--json", action="store_true", help="Print machine-readable JSON summary.")
     args = ap.parse_args()
 
-    if not any([args.input, args.splits, args.parallel]):
-        ap.error("specify at least one of --input, --splits, or --parallel")
+    if not any([args.input, args.splits, args.parallel, args.record_holdout, args.check_holdout]):
+        ap.error("specify at least one of --input, --splits, --parallel, --record-holdout, or --check-holdout")
+    if args.record_holdout and args.check_holdout:
+        ap.error("--record-holdout and --check-holdout are mutually exclusive")
+    if args.record_holdout or args.check_holdout:
+        if not args.dataset_file and not args.dataset_sha256:
+            ap.error("--record-holdout/--check-holdout requires --dataset-file or --dataset-sha256")
+        if args.record_holdout:
+            if not args.split.strip():
+                ap.error("--record-holdout requires non-empty --split")
+            if not args.run_kind:
+                ap.error("--record-holdout requires --run-kind")
 
     report: dict = {"passed": True}
     try:
@@ -391,6 +539,40 @@ def main() -> int:
                 label_field=args.label_field,
             )
             report["parallel"] = res
+            report["passed"] = report["passed"] and res["passed"]
+        if args.record_holdout or args.check_holdout:
+            sha = args.dataset_sha256.strip().lower() if args.dataset_sha256 else ""
+            if args.dataset_file:
+                file_sha = _compute_file_sha256(args.dataset_file)
+                if sha and sha != file_sha:
+                    res = {
+                        "ledger": str(args.holdout_ledger),
+                        "dataset_sha256": sha,
+                        "file_sha256": file_sha,
+                        "status": "DATASET_SHA256_MISMATCH",
+                        "recorded": False,
+                        "passed": False,
+                    }
+                else:
+                    sha = file_sha
+                    res = check_or_record_holdout(
+                        ledger_path=args.holdout_ledger,
+                        dataset_sha256=sha,
+                        split=args.split.strip() or "holdout",
+                        run_kind=args.run_kind or "confirm",
+                        note=args.note,
+                        record=args.record_holdout,
+                    )
+            else:
+                res = check_or_record_holdout(
+                    ledger_path=args.holdout_ledger,
+                    dataset_sha256=sha,
+                    split=args.split.strip() or "holdout",
+                    run_kind=args.run_kind or "confirm",
+                    note=args.note,
+                    record=args.record_holdout,
+                )
+            report["holdout"] = res
             report["passed"] = report["passed"] and res["passed"]
     except OSError as exc:
         err_msg = f"{type(exc).__name__}: {exc}"
@@ -437,6 +619,14 @@ def main() -> int:
                 f"empty_suffixes=(src:{pa['src_empty_id_suffix_rows']}, tgt:{pa['tgt_empty_id_suffix_rows']}), "
                 f"missing_ids=(src:{pa['src_missing_id_rows']}, tgt:{pa['tgt_missing_id_rows']}), "
                 f"malformed=(src:{pa['n_malformed_src']}, tgt:{pa['n_malformed_tgt']})"
+            )
+        if "holdout" in report:
+            ho = report["holdout"]
+            status = "PASS" if ho["passed"] else "FAIL"
+            print(
+                f"[{status}] holdout ledger ({ho['status']}): sha256={ho['dataset_sha256']}, "
+                f"run_kind={ho.get('run_kind', '')}, recorded={ho.get('recorded', False)}, "
+                f"ledger={ho['ledger']}"
             )
     return 0 if report["passed"] else 1
 

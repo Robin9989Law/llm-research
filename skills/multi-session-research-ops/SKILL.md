@@ -54,45 +54,90 @@ Coordinator and spawn two standalone peer sessions via `ConversationService`
    (connection refused or `"Port ... not allowed for HTTP"` / HTTP 403), rerun
    only that `curl` command outside the sandbox.
 
-## 1. Role Topology & Hard Boundaries
+## 1. Role Topology, Artifact Immutability & Working Language
+
+- **Default Working Language & Plain-Language Rule (`默认工作语言与全程通俗表达`)**: **Simplified Chinese (`简体中文`)** is the default working language for Coordinator/Reviewer/Runner reports, `send_message` traffic, and user summaries. Across all research stages—topic framing (`立题讨论`), protocol review (`方案审查`), redline failure alerts (`红线报错`), experiment reporting (`实验汇报`), and user Q&A (`给用户答疑`)—all sessions MUST prioritize **plain, accessible Simplified Chinese (`通俗直白的简体中文大白话`)** to explain issues and their real impact, without dumping jargon or unexplained acronyms on the user, **until the final paper-writing stage (`直到最后撰写正式论文阶段`)** when formal academic prose applies. Code identifiers, file paths, commands, `Finding ID`s, and gate tags (`GO_PLAN` / `GO_SMOKE` / `GO_FULL` / `GO_CLOSEOUT` / `CONDITIONAL` / `STOP & FIX` / `HOLD`) remain in English.
+- **Independent Reviewer Artifact Immutability (`独立评审产物只读保护`)**: Coordinator and Coding Subagents MUST treat `reviews/*.md` as **read-only**. Only the Independent Blind Reviewer creates or updates `reviews/*.md` reports; Coordinator and Coding Subagent responses MUST be written to separate `reviews/YYYY-MM-DD_*_response.md` files and never edit or overwrite the original review artifact.
 
 | Role | Scope & Tools | Hard Prohibitions |
 | :--- | :--- | :--- |
-| **Main Coordinator** (Main Session) | Routes messages (`send_message`), tracks gates, enforces execution priority, summarizes verified outcomes, answers user Q&A | Never write/patch non-trivial code inline in main context (delegate to coding subagent); never self-approve gates; never fabricate unverified metrics |
-| **Coding Subagents** (`invoke_subagent`) | Implement code fixes, write adversarial `RED->GREEN` tests, run local CPU checks (`pytest`, `--dry-run-scan-only`), sync docs | Never push unverified diffs or launch remote GPU runs |
-| **Independent Blind Reviewer** (Peer Session) | Delegates clean-slate `LLM-research` audits via `invoke_subagent` on plans, pushed `commit SHA` diffs, small-N GPU smokes, and full runs; archives `reviews/*.md` | Never edits implementation code directly or relies on author summaries without verifying `file:line` & outputs |
+| **Main Coordinator** (Main Session) | Routes messages (`send_message`), tracks gates, enforces execution priority, summarizes verified outcomes, answers user Q&A | Never write/patch non-trivial code inline in main context (delegate to coding subagent); never self-approve gates; never fabricate unverified metrics; never edit `reviews/*.md` (write responses to `*_response.md` only) |
+| **Coding Subagents** (`invoke_subagent`) | Implement code fixes, write adversarial `RED->GREEN` tests, run local CPU checks (`pytest`, `--dry-run-scan-only`), sync docs | Never push unverified diffs or launch remote GPU runs; never edit `reviews/*.md` (write remediation logs to separate `*_response.md`) |
+| **Independent Blind Reviewer** (Peer Session) | Delegates clean-slate `LLM-research` audits via `invoke_subagent` on plans, pushed `commit SHA` diffs, small-N GPU smokes, and full runs; sole writer of `reviews/*.md` | Never edits implementation code directly or relies on author summaries without verifying `file:line` & outputs |
 | **Remote GPU Executor** (Peer Session) | Keeps main context light for GPU keep-alive crons (`*/25`), message routing, and summaries; delegates concrete sync, `0-GPU Pre-Sync`, smoke/full launches, and result pulls/checks via `invoke_subagent` (defined via `define_subagent`, e.g., `gpu-experiment-runner`) | Never launches GPU training/eval without Coordinator's post-signoff Go; never resumes over `STOP & FIX` stale artifacts; never runs heavy multi-step execution directly in main context |
 
 *Pair with `@skill:experiment-redline-audit` for test design and
 `@skill:colab-gpu-experiment-ops` for Colab/VRAM hardware execution.*
 
-## 2. Five-Stage Closed-Loop Gate Machine
+## 2. Five-Stage Closed-Loop Gate Machine & 4-Question Substantive Sign-Off
 
-1. **Stage 0 — Plan Lock (`Rev.N` Sign-off)**:
-   - Draft/revise pre-registered protocol doc (`docs/...`) -> submit to Reviewer -> wait for Reviewer sign-off before coding or GPU prep.
+Every Reviewer sign-off (`GO_PLAN`, `GO_SMOKE`, `GO_FULL`, `GO_CLOSEOUT`, or `CONDITIONAL`) MUST use template `(e)` in [references/handoff_templates.md](./references/handoff_templates.md) and substantively answer **all 4 mandatory sign-off questions**:
+
+1. **Q1 — Artifact / Data Authenticity (`数据与产物真实性`)**: Verify real artifacts, logs, and manifest hashes on disk or pinned `commit SHA` (for Stage-0 `GO_PLAN`, adapt Q1 to **前置输入与问题边界核对**: verify input datasets, problem framing, and scope assumptions against source docs).
+2. **Q2 — Baseline Execution & Config Parity (`基线执行与参数等价性`)**: Verify baselines ran fairly with equivalent context, prompt budget, and hyperparameters (for Stage-0 `GO_PLAN`, adapt Q2 to **基线公平性与预算核对**: verify planned baselines, compute budget, and parity controls).
+3. **Q3 — Claim-Strength Alignment (`主张强度与证据对齐`)**: Explicitly declare `EXACT` vs `NARROWER`. Any narrowed claim or `User Ruling` boundary MUST state the exact downgraded scope.
+4. **Q4 — Active Falsification Attempt (`主动证伪尝试`)**: Record `>= 1` concrete falsification check citing an exact `file:line` + verbatim quoted line (`> ...`) or manifest `SHA-256` hash.
+
+1. **Stage 0 — Plan Lock (`GO_PLAN` / `Rev.N` Sign-off)**:
+   - Draft/revise pre-registered protocol doc (`docs/...`) -> submit to Reviewer -> wait for Reviewer 4-question `GO_PLAN` sign-off before coding or GPU prep.
 2. **Stage 1 — Subagent Implementation & `0-Compute` Proof**:
    - Delegate implementation + adversarial tests to a coding subagent (`invoke_subagent`) with exact acceptance criteria.
    - Verify **all** local `0-compute` checks pass after the final edit (`pytest`, `--dry-run-scan-only --seed <smoke_seed>`, `--cpu-mock-smoke`).
    - Commit & push clean tree to `origin/main`, record short `commit SHA` + `eval_manifest.set_sha256` + `content_manifest.set_sha256`.
    - Submit `commit SHA`, `file:line` audit map, and exact check outputs to Reviewer (`send_message`).
-3. **Stage 2 — Pre-GPU Idle Prep (`HOLD`) & Written Smoke Gate**:
+3. **Stage 2 — Pre-GPU Idle Prep (`HOLD`) & Written Smoke Gate (`GO_SMOKE`)**:
    - While awaiting Reviewer sign-off, GPU Executor remains on **`HOLD`** for GPU compute. Optionally dispatch **`0-GPU Pre-Sync`** (sync pinned `commit SHA` via `git pull --ff-only` or `git archive` + file-parity check on `.git`-free Colab runtimes, archive old artifacts, run remote `pytest` & `--dry-run-scan-only` manifest check, confirm VRAM/model cache) so execution starts immediately on sign-off.
    - If Reviewer issues `STOP & FIX` after a `0-GPU Pre-Sync`, treat that pre-synced `commit SHA` as superseded and require a fresh `0-GPU Pre-Sync` on the new fixed SHA before unlocking Smoke.
-   - Only **after** Reviewer signs off the exact `commit SHA`, dispatch `--smoke-n` (small sample, dedicated smoke seed) to GPU Executor.
-4. **Stage 3 — Smoke Audit Gate -> Full-Scale Launch**:
+   - Only **after** Reviewer issues written `GO_SMOKE` (with all 4 substantive answers) on the exact `commit SHA`, dispatch `--smoke-n` (small sample, dedicated smoke seed) to GPU Executor.
+4. **Stage 3 — Smoke Audit Gate -> Full-Scale Launch (`GO_FULL`)**:
    - Return Smoke JSON + `dev` convergence + truncation/class-balance + manifest hashes to Reviewer.
-   - Only after Reviewer explicitly signs off Smoke, authorize full-scale `N>=300` (distinct eval seed, e.g., `202603`) to GPU Executor.
-5. **Stage 4 — Full Run Closeout & Parallel Audits**:
-   - Executor reports exact persisted output paths & verified summary metrics; Reviewer conducts final closeout audit and updates `reviews/`.
+   - Only after Reviewer explicitly issues 4-question `GO_FULL` sign-off on Smoke, authorize full-scale `N>=300` (distinct eval seed, e.g., `202603`) to GPU Executor.
+5. **Stage 4 — Full Run Closeout & Parallel Audits (`GO_CLOSEOUT`)**:
+   - Executor reports exact persisted output paths & verified summary metrics; Reviewer conducts final 4-question `GO_CLOSEOUT` audit and updates `reviews/`.
 
-## 3. Emergency `HOLD` & `STOP & FIX` Recovery Protocol
+## 3. Emergency `HOLD`, `STOP & FIX` Recovery, Deadlock Breaker & Scope Lock
 
 Trigger immediately if Reviewer emits `STOP & FIX` OR Smoke/Executor hits a redline (`STRICT_NO_TRUNCATION_VIOLATION`, `DEV_CONVERGENCE_GATE_FAILED`, `DATA_LEAKAGE_DETECTED`, class skew, or abnormal score collapse):
 
 1. **Immediate Freeze**: Send **`HOLD`** to GPU Executor to pause any queued full runs while keeping healthy runtime/keepalive alive.
 2. **Quarantine Stale Outputs**: Move tainted directories into `outputs/.../archive_<reason>/` on both local and remote hosts; never overwrite or `--resume` over tainted checkpoints.
-3. **Subagent Red->Green Patch**: Dispatch coding subagent to (a) archive/verify response doc (`reviews/YYYY-MM-DD_*_response.md`), (b) fix root cause + add deterministic adversarial `RED->GREEN` unit test catching the exact failure mode, and (c) re-run full `0-compute` suite.
+3. **Subagent Red->Green Patch**: Dispatch coding subagent to (a) record response in a separate `reviews/YYYY-MM-DD_*_response.md` (keeping original `reviews/*.md` strictly read-only), (b) fix root cause + add deterministic adversarial `RED->GREEN` unit test catching the exact failure mode, and (c) re-run full `0-compute` suite.
 4. **Re-Audit Loop**: Push new `commit SHA` -> obtain Reviewer re-audit sign-off -> re-run `Smoke` before unlocking full scale.
+
+### 3.1 Re-Audit Scope Lock (`复审锁范围`)
+
+During a re-audit after `STOP & FIX`, Reviewer blocking authority is strictly locked to:
+1. **(i) Prior Blocking Closure**: Whether previously raised blocking `Finding ID`s are resolved;
+2. **(ii) New `git diff` Regressions**: Newly introduced **P0 or P1 regressions** within the new `git diff`;
+3. **(iii) Missed Pre-Existing P0s (`origin=missed_p0`)**: Newly uncovered pre-existing **P0 scientific-integrity or correctness flaws** backed by exact `file:line` + reproducible counterexample, explicitly tagged `origin=missed_p0`.
+
+All newly spotted pure style/documentation **P2** items and non-regression pre-existing **P1** preferences on untouched code MUST be logged as `Non-Blocking Note` and MUST NOT trigger `STOP & FIX`.
+
+### 3.2 2-Round Deadlock Breaker (`两轮僵局熔断协议`)
+
+- **Distinguish Regressions vs Design Deadlock**: Do NOT count fresh P0 regressions introduced by a broken patch toward deadlock. Deadlock counting applies ONLY when the **same stable `Finding ID`** (or the same core design/boundary choice) fails to converge across **2 consecutive `STOP & FIX` rounds**.
+- **Freeze & Escalate**: On round 2 non-convergence of the same `Finding ID` / core disagreement, **freeze code edits**, keep GPU compute on **`HOLD`**, and issue the 4-field Disagreement Sheet (**《分歧对照单》**, template `(f)` in [references/handoff_templates.md](./references/handoff_templates.md)):
+  1. `核心分歧` (Stable `Finding ID` and core point of contention)
+  2. `双方证据与复现输出` (Each side's `file:line` citations and reproducible outputs)
+  3. `影响边界` (Exact impact on claim validity, metrics, and downstream stages)
+  4. `三选一收口路径`:
+     - **(1) `0-compute` Tie-Breaker Test (`0 算力判别测试`)**: Run a deterministic CPU/analytical check that settles the dispute;
+     - **(2) `CONDITIONAL (NARROWER)` Scope Narrowing / Branch Drop (`降级或砍枝`)**: Downgrade the claim boundary or drop the contested branch;
+     - **(3) User Arbitration (`提交用户终裁`)**: Escalate to the user for a `User Ruling`.
+
+### 3.3 `User Ruling` Scientific-Integrity Guardrails (`科学诚信与原话溯源边界`)
+
+- **Allowed Domain**: `User Ruling` governs **engineering, tooling, model choice, project scope, or presentation trade-offs ONLY**.
+- **Non-Waivable Empirical Redlines**: `User Ruling` is **explicitly forbidden** from waiving empirical or scientific-integrity redlines:
+  - `data leakage` (数据泄露)
+  - `fabricated/altered metrics` (篡改或编造指标)
+  - `invalid statistical口径` (失效统计口径)
+  - `undisclosed truncation or limitations` (未披露截断或局限性)
+- **Mandatory Fields & `HOLD` Invariant**: Every `User Ruling` block MUST include:
+  - `user_quote`: exact verbatim user quote (never misinterpret generic `"继续推进"` / `"尽快"` / `"go ahead"` as authorization to waive a finding or limitation);
+  - `scope_locked`: exact locked scope or chosen trade-off;
+  - `required_claim_disclosure`: mandatory disclosure text (any user-accepted limitation MUST be disclosed explicitly as `CONDITIONAL (NARROWER)`).
+- While awaiting a `User Ruling`, GPU Executor MUST remain on **`HOLD`**.
 
 ## 4. Compute-Priority Scheduling, Parallel Subagent Dispatch & Waiting-Mode Deferral
 

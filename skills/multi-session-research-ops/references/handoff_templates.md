@@ -263,3 +263,84 @@ Request:
   non-blocking historical/documentation audits so provisioned compute does not
   sit idle while maintaining full `LLM-research` redline verification.
 ```
+
+---
+
+## (e) 评审 4 问题实质签收模板 (`Reviewer -> Coordinator`)
+
+默认工作语言为**简体中文**（代码符号、路径、命令与门禁标签保留英文），且**在立题讨论、方案审查、红线报错、实验汇报与给用户答疑等所有环节均优先使用通俗直白的简体中文大白话解释问题与影响（不甩堆砌黑话或未解释缩写），直到最后撰写正式论文阶段才切换为标准学术表达**。注意：`reviews/*.md` 由盲审方独立维护，Coordinator 与 Coding Subagents 将其视为只读原件，回复仅写入独立 `reviews/YYYY-MM-DD_*_response.md`。
+
+```text
+[GATE AUDIT VERDICT] <GO_PLAN | GO_SMOKE | GO_FULL | GO_CLOSEOUT | CONDITIONAL | STOP & FIX>
+Stage: <0_PLAN | 1_CODE | 3_SMOKE | 4_CLOSEOUT>
+Target Commit SHA / Doc: `<commit_sha_or_doc_path>`
+Reviewer Archive (只读原件): `<reviews/YYYY-MM-DD_<stage>_review.md>`
+表达要求：全程使用通俗直白的简体中文大白话讲清问题与实际影响（不堆砌黑话或未解释缩写，直到最后撰写正式论文才用学术表达）。
+
+一、四项实质性签收核查（GO_* / CONDITIONAL 必填；Stage-0 GO_PLAN 按括号说明适配 Q1/Q2）：
+1. Q1 数据与产物真实性 (Artifact/Data Authenticity; Stage-0 适配为前置输入与问题边界核对):
+   - 已核验本地/远端真实文件、日志或预注册输入文档：`<path_or_manifest>`
+   - `eval_manifest.set_sha256`: `<sha256>` | `content_manifest.set_sha256`: `<sha256>`（Stage-0 填输入数据集/方案哈希或 N/A）
+2. Q2 基线执行与参数等价性 (Baseline Execution/Config Parity; Stage-0 适配为基线公平性与预算核对):
+   - 对照基线、提示预算、超参或 Stage-0 算力预算等价性核验结论：`<verified_parity_details>`
+3. Q3 主张强度与证据对齐 (Claim-Strength Alignment):
+   - 对齐结论：`EXACT` | `NARROWER`
+   - 若为 `NARROWER` 或受限签收，明确写明降级后边界：`<exact_narrowed_claim_boundary>`
+4. Q4 主动证伪尝试 (Falsification Attempt, >= 1 次):
+   - 证伪目标：`<what_redline_or_assumption_was_tested>`
+   - 精确锚点：`file:line` `<path/to/file>:<line>`（或 manifest `SHA-256: <hash>`）
+   - 原文摘录：`> <verbatim_quoted_line_or_output>`
+   - 核验结果：`<refuted_leak_or_confirmed_guard>`
+
+二、复审锁范围与问题分级 (Scope Lock Classification)：
+- Blocking Findings (仅限：① 上轮阻塞项未关闭；② 本次 `git diff` 新引入 P0/P1 回归 `origin=regression`；③ 附确凿 `file:line` + 反例的漏检存量 P0 科学硬伤 `origin=missed_p0`):
+  - `[<Finding_ID>]` | 级别: `<P0|P1>` | 来源: `<prior_open | regression | missed_p0>` | `file:line`: `<path>:<line>` | 反例/复现: `<counterexample_or_none>`
+- Non-Blocking Note (纯风格/文档 P2 或未改动代码上的非回归 P1 偏好，不触发 `STOP & FIX`):
+  - `[Non-Blocking Note]` `<note_or_none>`
+
+三、`User Ruling` 关联记录（若适用；严禁豁免 data leakage / fabricated/altered metrics / invalid statistical口径 / undisclosed truncation or limitations）：
+- `user_quote`: "<exact_verbatim_user_quote_or_N/A>"
+- `scope_locked`: "<locked_engineering_or_scope_boundary_or_N/A>"
+- `required_claim_disclosure`: "<CONDITIONAL (NARROWER) disclosure text or N/A>"
+
+四、下一步门禁指令：
+- GPU 状态：`<HOLD | AUTHORIZE_SMOKE | AUTHORIZE_FULL | CLOSEOUT_ARCHIVED>`
+- 执行方回复要求：请将回应写入独立 `<reviews/YYYY-MM-DD_*_response.md>`，勿修改评审原件。
+```
+
+---
+
+## (f) 僵局《分歧对照单》与 `User Ruling` 模板
+
+仅当**同一稳定 `Finding ID` 或同一核心设计/边界分歧**连续 **2 轮 `STOP & FIX`** 未收敛时触发熔断（补丁写坏引入的全新 P0 回归不计入僵局计数，须直接修复）。触发后立即冻结代码修改并维持 GPU `HOLD`。
+
+```text
+[DEADLOCK BREAKER — 分歧对照单]
+Stable Finding ID: `<Finding_ID>`
+Consecutive STOP & FIX Rounds: `2` (非全新补丁 P0 回归)
+Edit Status: `FROZEN` | GPU Status: `HOLD`
+
+1. 核心分歧:
+   - <用通俗直白的简体中文大白话描述双方围绕同一 Finding ID 或核心设计/边界的实质分歧，不堆砌黑话或未解释缩写，直到最后撰写正式论文阶段才切换学术表达>
+
+2. 双方证据与复现输出:
+   - Blind Reviewer 证据: `<path>:<line>` — `<verbatim_quote_and_counterexample_output>`
+   - Coordinator / Coding Subagent 证据: `<path>:<line>` — `<command_and_exact_output>`
+
+3. 影响边界:
+   - 受影响主张/指标/阶段：`<exact_metrics_claims_and_stages_affected>`
+   - 是否触及不可豁免实证红线（`data leakage` / `fabricated/altered metrics` / `invalid statistical口径` / `undisclosed truncation or limitations`）：`<YES_BLOCKED_FROM_USER_RULING | NO>`
+
+4. 三选一收口路径:
+   - [选项 1] `0-compute` 判别测试 (Tie-Breaker Test): `<exact_cpu_or_analytical_check_to_settle>`
+   - [选项 2] `CONDITIONAL (NARROWER)` 降级或砍枝: `<exact_narrowed_scope_or_dropped_branch>`
+   - [选项 3] 提交用户终裁 (`User Ruling`): `<specific_engineering_tooling_model_scope_or_presentation_question>`
+
+---
+[USER RULING RECORD]（等待用户裁决期间 GPU 严格保持 `HOLD`）
+- 允许裁决范围：仅限工程实现、工具链、模型选择、课题范围或表达取舍；**严禁**用 `User Ruling` 豁免 `data leakage`、`fabricated/altered metrics`、`invalid statistical口径`、`undisclosed truncation or limitations`。
+- `user_quote`: "<必须逐字摘录用户原话；严禁将“继续推进”/“尽快”曲解为豁免授权>"
+- `scope_locked`: "<锁定后的工程/范围边界>"
+- `required_claim_disclosure`: "<用户接受的局限性必须显式披露为 CONDITIONAL (NARROWER)>"
+- `GPU Status`: `HOLD`（直至上述字段全部填实并经双方记录后方可按裁决路径解除）
+```

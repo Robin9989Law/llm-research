@@ -7,8 +7,11 @@ before accepting a green pass.
 
 from __future__ import annotations
 
+import ast
+from contextlib import contextmanager
 import json
 import math
+from pathlib import Path
 import random
 import re
 import sys
@@ -526,3 +529,561 @@ def check_resume_idempotency(
     )
     diffs = [k for k in full_map if not _values_equal(full_map[k], resumed_map[k], ignore_set)]
     assert not diffs, f"Resumed run payload differs from full run on keys: {diffs[:10]}"
+
+
+# ---------------------------------------------------------------------------
+# 7. 理论命题四项反例证人校验 + 静态 AST 与运行时双保险调用检查
+# ---------------------------------------------------------------------------
+
+NEGATED_TAUTOLOGY_RE = re.compile(r"(?<![非不未否])恒真")
+TRIVIAL_TAUTOLOGY_RE = re.compile(
+    r"(?<!non[- ])\btautolog(?:y|ical)\b|\balways\s+true\b|\bby\s+construction\b|\btrivially\b|\bby\s+definition\b",
+    re.IGNORECASE,
+)
+
+
+def _is_finite_number(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+    )
+
+
+def _run_pass_witness(fn: Callable[[], Any], label: str) -> Any:
+    if not callable(fn):
+        raise TypeError(f"{label} 必须传入可调用对象")
+    res = fn()
+    if res is False:
+        raise AssertionError(f"{label} 返回了 False，未通过验证")
+    if isinstance(res, dict) and (
+        res.get("passed") is False or res.get("ok") is False
+    ):
+        raise AssertionError(f"{label} 验证未通过：{res}")
+    return res
+
+
+def _validate_sensitivity_control(
+    nuis_res: Any,
+    sensitivity_control: Any,
+    min_nuisance_delta: float,
+) -> None:
+    label = "非零干扰项灵敏度验证（nonzero_nuisance）"
+    if isinstance(nuis_res, dict):
+        if "nuisance" in nuis_res:
+            val = nuis_res["nuisance"]
+            assert _is_finite_number(val) and abs(float(val)) > min_nuisance_delta, (
+                f"{label} 的干扰幅度为零或非有限值（防止在干净数据上假零通过）：{val!r}"
+            )
+        if "delta" in nuis_res:
+            delta = nuis_res["delta"]
+            assert _is_finite_number(delta) and abs(float(delta)) > min_nuisance_delta, (
+                f"{label} 的灵敏度差值为零或非有限值：{delta!r}"
+            )
+
+    if sensitivity_control is None:
+        if isinstance(nuis_res, dict) and "sensitivity_control" in nuis_res and (
+            "nuisance" in nuis_res or "delta" in nuis_res
+        ):
+            sc = nuis_res["sensitivity_control"]
+            assert isinstance(sc, str) and sc.strip(), (
+                f"{label} 返回字典中的 sensitivity_control 必须是非空说明字符串"
+            )
+            return
+        raise AssertionError(
+            f"{label} 必须提供显式的 sensitivity_control 对照检查"
+            "（可调用对象、字典、非零数值或非空对照说明）"
+        )
+
+    if callable(sensitivity_control):
+        ctrl_res = sensitivity_control()
+        if isinstance(ctrl_res, dict):
+            if ctrl_res.get("passed") is False or ctrl_res.get("ok") is False:
+                raise AssertionError(f"{label} 的 sensitivity_control 对照未通过：{ctrl_res}")
+            if "delta" in ctrl_res:
+                d = ctrl_res["delta"]
+                assert _is_finite_number(d) and abs(float(d)) > min_nuisance_delta, (
+                    f"{label} 的 sensitivity_control 差值为零：{d!r}"
+                )
+                return
+            if "perturbed" in ctrl_res and "baseline" in ctrl_res:
+                p, b = ctrl_res["perturbed"], ctrl_res["baseline"]
+                assert _is_finite_number(p) and _is_finite_number(b), (
+                    f"{label} 的 sensitivity_control 数值必须为有限实数：{ctrl_res!r}"
+                )
+                assert abs(float(p) - float(b)) > min_nuisance_delta, (
+                    f"{label} 的 sensitivity_control 扰动前后差值为零：{p!r} vs {b!r}"
+                )
+                return
+            if "nuisance" in ctrl_res:
+                n_val = ctrl_res["nuisance"]
+                assert _is_finite_number(n_val) and abs(float(n_val)) > min_nuisance_delta, (
+                    f"{label} 的 sensitivity_control 干扰幅度为零：{n_val!r}"
+                )
+                return
+            if isinstance(nuis_res, dict):
+                for key in ("value", "score", "output"):
+                    if key in nuis_res and key in ctrl_res:
+                        a, b = nuis_res[key], ctrl_res[key]
+                        assert _is_finite_number(a) and _is_finite_number(b), (
+                            f"{label} 中字段 {key!r} 的取值必须为有限实数"
+                        )
+                        assert abs(float(a) - float(b)) > min_nuisance_delta, (
+                            f"{label} 的 sensitivity_control 在 {key!r} 上差值为零：{a!r} vs {b!r}"
+                        )
+                        return
+            raise AssertionError(
+                f"{label} 的 sensitivity_control 字典缺少 delta、nuisance 或 perturbed/baseline：{ctrl_res!r}"
+            )
+        if _is_finite_number(ctrl_res):
+            if _is_finite_number(nuis_res):
+                assert abs(float(nuis_res) - float(ctrl_res)) > min_nuisance_delta, (
+                    f"{label} 与 sensitivity_control 对照差值为零：{nuis_res!r} vs {ctrl_res!r}"
+                )
+                return
+            if isinstance(nuis_res, dict) and any(k in nuis_res for k in ("value", "score", "output")):
+                key = next(k for k in ("value", "score", "output") if k in nuis_res)
+                val = nuis_res[key]
+                assert _is_finite_number(val) and abs(float(val) - float(ctrl_res)) > min_nuisance_delta, (
+                    f"{label} 在 {key!r} 上与 sensitivity_control 差值为零：{val!r} vs {ctrl_res!r}"
+                )
+                return
+            assert abs(float(ctrl_res)) > min_nuisance_delta, (
+                f"{label} 的 sensitivity_control 返回了零值：{ctrl_res!r}"
+            )
+            return
+        raise AssertionError(
+            f"{label} 的 sensitivity_control 可调用对象返回了不支持的非数值结果：{ctrl_res!r}"
+        )
+
+    if isinstance(sensitivity_control, dict):
+        if sensitivity_control.get("passed") is False or sensitivity_control.get("ok") is False:
+            raise AssertionError(f"{label} 的 sensitivity_control 对照未通过：{sensitivity_control}")
+        if "nuisance" in sensitivity_control:
+            n_val = sensitivity_control["nuisance"]
+            assert _is_finite_number(n_val) and abs(float(n_val)) > min_nuisance_delta, (
+                f"{label} 的 sensitivity_control 干扰幅度为零：{n_val!r}"
+            )
+        if "delta" in sensitivity_control:
+            d = sensitivity_control["delta"]
+            assert _is_finite_number(d) and abs(float(d)) > min_nuisance_delta, (
+                f"{label} 的 sensitivity_control 差值为零：{d!r}"
+            )
+            return
+        if "perturbed" in sensitivity_control and "baseline" in sensitivity_control:
+            p, b = sensitivity_control["perturbed"], sensitivity_control["baseline"]
+            assert _is_finite_number(p) and _is_finite_number(b), (
+                f"{label} 的 sensitivity_control 数值必须为有限实数：{sensitivity_control!r}"
+            )
+            assert abs(float(p) - float(b)) > min_nuisance_delta, (
+                f"{label} 的 sensitivity_control 扰动前后差值为零：{p!r} vs {b!r}"
+            )
+            return
+        if "nuisance" in sensitivity_control:
+            return
+        raise AssertionError(
+            f"{label} 的 sensitivity_control 字典必须包含 delta、nuisance 或 perturbed/baseline"
+        )
+
+    if _is_finite_number(sensitivity_control):
+        if _is_finite_number(nuis_res):
+            assert abs(float(nuis_res) - float(sensitivity_control)) > min_nuisance_delta, (
+                f"{label} 与 sensitivity_control 差值为零：{nuis_res!r} vs {sensitivity_control!r}"
+            )
+        else:
+            assert abs(float(sensitivity_control)) > min_nuisance_delta, (
+                f"{label} 的 sensitivity_control 数值为零：{sensitivity_control!r}"
+            )
+        return
+
+    if isinstance(sensitivity_control, str):
+        assert sensitivity_control.strip(), f"{label} 的 sensitivity_control 说明字符串不能为空"
+        if _is_finite_number(nuis_res):
+            assert abs(float(nuis_res)) > min_nuisance_delta, (
+                f"{label} 返回了零干扰幅度：{nuis_res!r}"
+            )
+        return
+
+    raise TypeError(
+        f"不支持的 sensitivity_control 类型：{type(sensitivity_control).__name__}"
+    )
+
+
+def check_theory_four_witnesses(
+    minimal_positive: Callable[[], Any],
+    nonzero_nuisance: Callable[[], Any],
+    boundary_or_limit: Callable[[], Any],
+    premise_removal: Callable[[], Any],
+    *,
+    sensitivity_control: Callable[[], Any] | dict[str, Any] | float | str | None = None,
+    mechanism: str | None = None,
+    min_nuisance_delta: float = 1e-9,
+    min_mechanism_len: int = 10,
+) -> dict[str, Any]:
+    """执行理论命题的四项可证伪反例检验，防止只在平庸或干净情况下假通过。
+
+    1. ``minimal_positive``（最小正例验证）：在最小非平凡例子上必须通过。
+    2. ``nonzero_nuisance``（非零干扰项灵敏度验证）：必须施加非零干扰/噪声，
+       并通过显式 ``sensitivity_control`` 确认干扰确实引起了非零变化（防止在干净数据上假零通过）。
+    3. ``boundary_or_limit``（边界与极限情况）：在边界或极限尺度下行为正确。
+    4. ``premise_removal``（撤掉关键前提必败验证）：故意去掉核心假设后，
+       该验证**必须**报错或返回失败，且附带的失效机制说明 ``mechanism`` 不能是
+       同义反复的空话（拦截未加否定前缀的“恒真”及“tautology / always true”等敷衍表述）。
+    """
+    pos_res = _run_pass_witness(minimal_positive, "最小正例验证（minimal_positive）")
+    nuis_res = _run_pass_witness(
+        nonzero_nuisance, "非零干扰项灵敏度验证（nonzero_nuisance）"
+    )
+    _validate_sensitivity_control(nuis_res, sensitivity_control, min_nuisance_delta)
+    bound_res = _run_pass_witness(boundary_or_limit, "边界与极限情况（boundary_or_limit）")
+
+    if not callable(premise_removal):
+        raise TypeError("撤掉关键前提必败验证（premise_removal）必须传入可调用对象")
+    premise_failed = False
+    prem_res: Any = None
+    try:
+        prem_res = premise_removal()
+    except Exception:
+        premise_failed = True
+    else:
+        if prem_res is False:
+            premise_failed = True
+        elif isinstance(prem_res, dict) and (
+            prem_res.get("passed") is False
+            or prem_res.get("failed") is True
+            or prem_res.get("ok") is False
+        ):
+            premise_failed = True
+    assert premise_failed, (
+        "撤掉关键前提必败验证（premise_removal）在去掉前提后并未失败或报错，怀疑命题不依赖该前提"
+    )
+
+    mech = mechanism
+    if mech is None and isinstance(prem_res, dict):
+        mech = prem_res.get("mechanism")
+    assert isinstance(mech, str) and len(mech.strip()) >= min_mechanism_len, (
+        f"撤掉关键前提必败验证必须提供至少 {min_mechanism_len} 个字符的失效机制说明（mechanism），当前为：{mech!r}"
+    )
+    assert NEGATED_TAUTOLOGY_RE.search(mech) is None, (
+        f"撤掉关键前提必败验证的机制说明不能是同义反复空话（命中未否定“恒真”）：{mech!r}"
+    )
+    assert TRIVIAL_TAUTOLOGY_RE.search(mech) is None, (
+        f"撤掉关键前提必败验证的机制说明不能使用同义反复或敷衍套话：{mech!r}"
+    )
+
+    return {
+        "passed": True,
+        "minimal_positive": pos_res,
+        "nonzero_nuisance": nuis_res,
+        "boundary_or_limit": bound_res,
+        "mechanism": mech.strip(),
+    }
+
+
+def _literal_truth(node: ast.AST) -> bool | None:
+    try:
+        return bool(ast.literal_eval(node))
+    except Exception:
+        return None
+
+
+def _dotted_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else None
+    return None
+
+
+def _collect_reachable_calls_and_imports(
+    tree: ast.Module,
+) -> tuple[dict[str, set[str]], list[tuple[str, dict[str, str]]]]:
+    """Collect reachable import bindings and dotted call/reference expressions.
+
+    Skips static dead branches (``if False:``, ``if 0:``, ``while False:``,
+    ``... if False else ...``) and statements after unconditional ``return``/``raise``.
+    """
+    module_imports: dict[str, set[str]] = {}
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def record_import(stmt: ast.Import | ast.ImportFrom, env: dict[str, str]) -> None:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                local = alias.asname or alias.name.split(".")[0]
+                resolved = alias.name if alias.asname else alias.name.split(".")[0]
+                env[local] = resolved
+                module_imports.setdefault(local, set()).add(alias.name)
+        else:
+            mod = stmt.module or ""
+            for alias in stmt.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                resolved = f"{mod}.{alias.name}" if mod else alias.name
+                env[local] = resolved
+                module_imports.setdefault(local, set()).add(resolved)
+
+    def clear_shadowed(target: ast.AST, env: dict[str, str]) -> None:
+        if isinstance(target, ast.Name):
+            env.pop(target.id, None)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                clear_shadowed(elt, env)
+
+    def visit_expr(node: ast.AST | None, env: dict[str, str]) -> None:
+        if node is None:
+            return
+        if isinstance(node, ast.IfExp):
+            visit_expr(node.test, env)
+            truth = _literal_truth(node.test)
+            if truth is True:
+                visit_expr(node.body, env)
+            elif truth is False:
+                visit_expr(node.orelse, env)
+            else:
+                visit_expr(node.body, env)
+                visit_expr(node.orelse, env)
+            return
+        if isinstance(node, ast.Call):
+            dotted = _dotted_name(node.func)
+            if dotted:
+                calls.append((dotted, dict(env)))
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, ast.stmt):
+                visit_expr(child, env)
+
+    def visit_block(stmts: list[ast.stmt], env: dict[str, str]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                record_import(stmt, env)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                env.pop(stmt.name, None)
+                fn_env = dict(env)
+                for dec in stmt.decorator_list:
+                    visit_expr(dec, env)
+                for arg in (
+                    *stmt.args.posonlyargs,
+                    *stmt.args.args,
+                    *stmt.args.kwonlyargs,
+                ):
+                    fn_env.pop(arg.arg, None)
+                if stmt.args.vararg:
+                    fn_env.pop(stmt.args.vararg.arg, None)
+                if stmt.args.kwarg:
+                    fn_env.pop(stmt.args.kwarg.arg, None)
+                visit_block(stmt.body, fn_env)
+            elif isinstance(stmt, ast.ClassDef):
+                env.pop(stmt.name, None)
+                cls_env = dict(env)
+                visit_block(stmt.body, cls_env)
+            elif isinstance(stmt, ast.If):
+                visit_expr(stmt.test, env)
+                truth = _literal_truth(stmt.test)
+                if truth is False:
+                    visit_block(stmt.orelse, env)
+                elif truth is True:
+                    visit_block(stmt.body, env)
+                else:
+                    visit_block(stmt.body, env)
+                    visit_block(stmt.orelse, env)
+            elif isinstance(stmt, ast.While):
+                visit_expr(stmt.test, env)
+                truth = _literal_truth(stmt.test)
+                if truth is False:
+                    visit_block(stmt.orelse, env)
+                else:
+                    visit_block(stmt.body, env)
+                    visit_block(stmt.orelse, env)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                visit_expr(stmt.iter, env)
+                clear_shadowed(stmt.target, env)
+                visit_block(stmt.body, env)
+                visit_block(stmt.orelse, env)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    visit_expr(item.context_expr, env)
+                    if item.optional_vars is not None:
+                        clear_shadowed(item.optional_vars, env)
+                visit_block(stmt.body, env)
+            elif isinstance(stmt, ast.Try) or (
+                hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
+            ):
+                visit_block(stmt.body, env)
+                for handler in stmt.handlers:
+                    h_env = dict(env)
+                    if handler.name:
+                        h_env.pop(handler.name, None)
+                    visit_block(handler.body, h_env)
+                visit_block(stmt.orelse, env)
+                visit_block(stmt.finalbody, env)
+            elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+                visit_expr(stmt.subject, env)
+                for case in stmt.cases:
+                    visit_expr(case.guard, env)
+                    visit_block(case.body, env)
+            elif isinstance(stmt, ast.Assign):
+                visit_expr(stmt.value, env)
+                for tgt in stmt.targets:
+                    clear_shadowed(tgt, env)
+            elif isinstance(stmt, ast.AnnAssign):
+                visit_expr(stmt.value, env)
+                clear_shadowed(stmt.target, env)
+            elif isinstance(stmt, ast.AugAssign):
+                visit_expr(stmt.value, env)
+            elif isinstance(stmt, (ast.Return, ast.Raise)):
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr):
+                        visit_expr(child, env)
+                break
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr):
+                        visit_expr(child, env)
+
+    visit_block(tree.body, {})
+    return module_imports, calls
+
+
+def _call_matches_target(dotted: str, env: dict[str, str], target: str) -> bool:
+    parts = dotted.split(".")
+    root = parts[0]
+    if root not in env:
+        return False
+    resolved_root = env[root]
+    resolved_full = ".".join([resolved_root, *parts[1:]])
+    if "." in target:
+        return resolved_full == target
+    # Unqualified symbol name: matches direct import/alias (`from m import sym as a; a()`)
+    # or module/object attribute call (`import m as mod; mod.sym()`).
+    if len(parts) == 1:
+        return resolved_root.rsplit(".", 1)[-1] == target
+    return parts[-1] == target
+
+
+def check_tests_reference_symbols(
+    test_paths: Sequence[str | Path] | str | Path,
+    target_symbols: Sequence[str] | set[str],
+) -> dict[str, list[str]]:
+    """通过静态语法树（AST）检查测试文件是否真实导入并调用了目标实现符号。
+
+    支持 ``import mod``、``import mod as alias``、``from mod import sym``、
+    ``from mod import sym as alias`` 及 ``mod.sym(...)`` 属性调用，并自动忽略
+    ``if False:`` 等静态死分支（以及函数内局部同名覆盖桩）。
+
+    局限说明：静态语法树无法追踪通过 ``importlib.import_module`` 或
+    ``spec_from_file_location`` 动态加载的模块；若测试使用 ``importlib``
+    动态导入，请搭配 ``ImplementationCallGuard`` 在运行时证明真实调用。
+    """
+    if isinstance(target_symbols, str):
+        raise TypeError("target_symbols 必须是符号名序列或集合，不能是单个字符串")
+    symbols = [s for s in target_symbols]
+    assert symbols, "target_symbols 不能为空"
+    paths = [Path(test_paths)] if isinstance(test_paths, (str, Path)) else [Path(p) for p in test_paths]
+    assert paths, "test_paths 不能为空"
+
+    found: dict[str, list[str]] = {sym: [] for sym in symbols}
+    for path in paths:
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(path))
+        _imports, calls = _collect_reachable_calls_and_imports(tree)
+        for sym in symbols:
+            if any(_call_matches_target(dotted, env, sym) for dotted, env in calls):
+                found[sym].append(str(path))
+
+    missing = [sym for sym, callers in found.items() if not callers]
+    assert not missing, (
+        f"测试文件未真实导入并在可达路径上调用以下目标符号：{missing}"
+    )
+    return found
+
+
+class ImplementationCallGuard:
+    """运行时调用计数器包装器，防止“只测空壳桩函数、没调真实现”的伪测试。
+
+    设计思路与 ``GoldAccessTrap`` 一致：将真实实现函数或 ``importlib`` 动态加载的
+    模块/对象包一层，并在测试末尾调用 ``assert_called(min_calls=1)``，即可在运行时
+    零误报地证明真实代码确实被执行过。
+    """
+
+    def __init__(
+        self,
+        target: Any,
+        *,
+        name: str | None = None,
+        attrs: Sequence[str] | None = None,
+        _root: ImplementationCallGuard | None = None,
+        _attr_name: str | None = None,
+    ) -> None:
+        if isinstance(attrs, str):
+            raise TypeError("attrs must be a sequence of attribute names, not a bare str")
+        self._target = target
+        self._root = _root if _root is not None else self
+        self._attr_name = _attr_name
+        self._allowed_attrs = set(attrs) if attrs is not None else None
+        self.name = name or getattr(target, "__name__", None) or type(target).__name__
+        if _root is None:
+            self._call_count = 0
+            self._method_calls: dict[str, int] = {}
+        if hasattr(target, "__name__"):
+            self.__name__ = target.__name__
+        if hasattr(target, "__doc__"):
+            self.__doc__ = target.__doc__
+        self.__wrapped__ = target
+
+    @property
+    def call_count(self) -> int:
+        return self._root._call_count
+
+    @property
+    def method_calls(self) -> dict[str, int]:
+        return self._root._method_calls
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if not callable(self._target):
+            raise TypeError(f"{self.name!r} is not callable")
+        root = self._root
+        root._call_count += 1
+        if self._attr_name is not None:
+            root._method_calls[self._attr_name] = root._method_calls.get(self._attr_name, 0) + 1
+        return self._target(*args, **kwargs)
+
+    def __getattr__(self, item: str) -> Any:
+        attr = getattr(self._target, item)
+        if callable(attr) and (self._allowed_attrs is None or item in self._allowed_attrs):
+            return ImplementationCallGuard(
+                attr,
+                name=f"{self.name}.{item}",
+                _root=self._root,
+                _attr_name=item,
+            )
+        return attr
+
+    def assert_called(self, min_calls: int = 1) -> None:
+        if min_calls < 1:
+            raise ValueError(f"min_calls must be >= 1, got {min_calls}")
+        assert self.call_count >= min_calls, (
+            f"ImplementationCallGuard({self.name!r}) expected at least "
+            f"{min_calls} call(s), observed {self.call_count}"
+        )
+
+    @classmethod
+    @contextmanager
+    def patch(
+        cls,
+        owner: Any,
+        attr_name: str,
+        *,
+        min_calls: int | None = None,
+    ):
+        """Temporarily wrap ``owner.<attr_name>`` with an ``ImplementationCallGuard``."""
+        original = getattr(owner, attr_name)
+        owner_name = getattr(owner, "__name__", type(owner).__name__)
+        guard = cls(original, name=f"{owner_name}.{attr_name}")
+        setattr(owner, attr_name, guard)
+        try:
+            yield guard
+        finally:
+            setattr(owner, attr_name, original)
+        if min_calls is not None:
+            guard.assert_called(min_calls=min_calls)

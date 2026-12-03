@@ -1,45 +1,127 @@
-# Research Novelty & Framing Audit Templates
+# 研究新颖性与立题审计模板（大白话版）
 
-Copy and fill out all three templates before writing code or running GPUs.
+在写代码或上卡跑实验前，复制并填写以下模板。全文严格遵守**「先证据 → 再推理 → 后结论」**的书写顺序。
 
 ---
 
-## Template 1 — Multi-Angle Adversarial Search Log
+## 模板一 —— 三层拆解、切入方式矩阵与立项前零数值初筛卡
 
-- **Proposed Direction**: `<1-sentence core claim>`
-- **Search Date**: `<YYYY-MM-DD>`
-- **Goal**: Actively try to **falsify** novelty by finding prior work using different terminology.
+- **目标成果类型**：`期刊/会议论文（单一核心贡献）` / `博士学位论文（三个有机联动章节）`
+- **当前审计章节/贡献编号**：`<主贡献 / 第 A、B、C 章之一>`
 
-| Angle | Community / Framing | Query Terms & Negative-Mechanism Keywords | Sources Queried | Closest Hits Found |
+### 1.1 三层独立审计表（高层广度与工具不能代偿核心命题）
+
+| 层级 | 核心定义与边界 | 当前裁决 | 备注（与工具分离） |
+|---|---|---|---|
+| **第一层：研究大方向** | `<研究对象、核心矛盾、总目标、连续文献脉络>` | `大方向通过` / `部分撞车` / `大方向已被占满` | 大方向不通过则整条线终止 |
+| **第二层：具体小问题** | `<大方向内边界清晰、可落地的子领域：信息边界、操作、变化、反方>` | `小问题可行` / `需重划边界` / `小问题不可行` | 小问题层只看边界是否清晰可执行 |
+| **第三层：核心待验证命题** | **已知条件**：`<核准的强近邻结果>`；**未解决瓶颈**：`<内部未闭合缺口>`；**我的核心改进**：`<不可机械推出的最小增量>` | `批准进试点` / `暂缓待查` / `已被直接覆盖` / `可由已有结果机械推出` | 单独列出哪些是借用工具，哪些是不可替代的核心机制 |
+
+### 1.2 创新切入方式 × 成果形式锁定与零数值初筛
+
+- **唯一主切入方式**：`填补空白` / `纵深突破` / `新问题落地`（辅助方式：`<无 | 写明辅助角色>`）
+- **唯一主成果形式**：`新理论` / `成熟理论迁移` / `新算法` / `算法深化`（辅助形式：`<无 | 写明辅助角色>`）
+- **“领域词回代”反平凡测试**（若选“新问题落地 / 成熟理论迁移”必填）：`<把新领域术语全换回源领域术语后，定义、推导和结论哪里发生了实质变化？若完全不变或仅跑现成软件报分，则属机械套用>`
+- **计划内范围与排除边界**：`<只写立题阶段计划覆盖的场景与明确不做的排除边界；实验完成后的五维泛化披露留待实验审计收稿阶段>`
+- **立项前零数值初筛门禁**：
+  - [ ] 立题锁定前**未运行任何数值脚本、调参或“摸底小实验”**（零数值输出）
+  - [ ] 连续文献脉络与「已知条件 → 未解决瓶颈 → 我的核心改进」已按「先证据 → 再推理 → 后结论」写清
+  - [ ] 已锁定唯一主切入方式与唯一主成果形式，并列齐对应的验证责任
+
+---
+
+## 模板二 —— 多角度反向检索日志与三栏《危险撞车论文表》
+
+- **待审核心方向**：`<一句话说清核心主张>`
+- **检索日期**：`<YYYY-MM-DD>`
+- **检索目标**：千方百计找证据证明“类似想法早就被人做过了”。
+
+### 2.1 多角度反向检索日志（大方向与小问题排查）
+
+| 检索角度 | 目标社区 / 切入视角 | 同义词与负向机制检索词 | 检索数据源 | 找到的最相近论文 |
 |---|---|---|---|---|
-| 1 | Direct phrasing | `<your terms>` | OpenAlex / arXiv | `<paper 1, ...>` |
-| 2 | Failure / early-abort / boundary | `abort`, `doomed`, `unsolvable`, `capability boundary`, `early exit` | OpenAlex / ACL / EMNLP | `<paper 2, ...>` |
-| 3 | Robustness / perturbation / invariance | `prompt shift`, `brittle`, `invariant`, `perturbation`, `placebo` | arXiv / ICLR / NeurIPS | `<paper 3, ...>` |
-| 4 | Representation / probing / routing | `hidden state probe`, `prefill`, `latent routing`, `self-evaluation` | OpenAlex / ICML | `<paper 4, ...>` |
+| 1 | 直接表述 | `<你的核心词>` | OpenAlex / arXiv / S2 | `<论文 1, ...>` |
+| 2 | 失败 / 早停 / 能力边界 | `abort`, `doomed`, `unsolvable`, `capability boundary`, `early exit` | OpenAlex / ACL / EMNLP | `<论文 2, ...>` |
+| 3 | 鲁棒性 / 扰动 / 不变性 | `prompt shift`, `brittle`, `invariant`, `perturbation`, `placebo` | arXiv / ICLR / NeurIPS | `<论文 3, ...>` |
+| 4 | 表征探针 / 路由 / 自我评估 | `hidden state probe`, `prefill`, `latent routing`, `self-evaluation` | OpenAlex / ICML / DBLP | `<论文 4, ...>` |
+
+### 2.2 三栏《危险撞车论文表》（具体小问题排查必交产物）
+
+每篇严肃的近似论文必须填满全部三栏；留空即视为排查未完成。
+
+| 近邻论文（编号 / 会议或期刊） | 对手实际做到了哪一步 | 他已经把哪种浅层想法堵死了 | 吸收它之后露出了什么更深的问题 |
+|---|---|---|---|
+| `<近邻论文 1>` | `<真实对象、条件、基线与完成度>` | `<已经被他否掉的浅层命题>` | `<暴露出的内部深层问题，或填“无”>` |
+| `<近邻论文 2>` | | | |
 
 ---
 
-## Template 2 — Primary-Text Reading Ledger
+## 模板三 —— 原文精读台账、撤稿核查与四栏《结果口径核对表》
 
-Do **not** assert that a prior paper "ignored X" or "blindly assumed Y" unless verified in its primary text.
+严禁在未核对原文的情况下臆断前人“忽略了 X”或“盲目假设了 Y”。
 
-| Paper (Venue / arXiv ID) | Publication Status & Lineage (2024–2026) | Sections Directly Read | Unread Boundaries | Models, Datasets & Strongest Baselines Beaten | Author-Stated Limitations | Verified Open Boundary (No Guessing) |
+### 3.1 原文精读台账与关键文献撤稿/勘误核查
+
+| 论文（会议或期刊 / DOI / arXiv ID） | 出版资格（`正式发表` vs `预印本预警`）与脉络（2024–2026） | 撤稿与勘误核查 | 已精读章节与未读边界 | 模型、数据集与打败的最强基线 | 作者自述局限 | 原文证实的真实缺口（禁止猜测） |
 |---|---|---|---|---|---|---|
-| `<Author Year, Title, Venue/ID>` | `<Peer-reviewed / Preprint; active or superseded>` | `<e.g., Abstract, §1–§6, Tables 1–7>` | `<e.g., Appendix B–D>` | `<models, datasets, SOTA baselines>` | `<exact limitations from paper>` | `<only gaps confirmed in text>` |
-| `<Paper 2>` | | | | | | |
-| `<Paper 3>` | | | | | | |
+| `<作者 年份, 标题, DOI/ID>` | `<正式发表（含预印本别名） / 仅预印本（预警提示）>` | `<DOI 一致；未撤稿；勘误：无或列明 DOI>` | `<已读：§1–§5，表 1–4；未读：附录 B–D>` | `<模型、数据集、SOTA 基线>` | `<论文原文写的局限>` | `<仅记录原文证实的边界>` |
+| `<论文 2>` | | | | | | |
+
+### 3.2 四栏《结果口径核对表》（精读核心近邻必做）
+
+当表格数字重算与作者正文宣传冲突时，**一律取共同支持的较弱保守口径**，并记录冲突。
+
+| 论文与图表/定理编号 | 正式定义（公式、估计目标与量词前提） | 实际实验条件（是否给标准答案、是否同预算、配置详情） | 对比基线与分母（单模型、平均还是同成本归一化） | 原表重算 vs 作者摘要（自己复算差值/比例，核对是否夸大） |
+|---|---|---|---|---|
+| `<论文 1, Table X>` | `<精确公式与条件>` | `<真实实验组与预算>` | `<真实比较对象与分母>` | `<复算结果 vs 作者文字总结；冲突说明>` |
 
 ---
 
-## Template 3 — Ten-Point Framing & Logic Redline Checklist
+## 模板四 —— 6 个边界追问、证伪优先台账与三种“换壳拼接”排查
 
-- [ ] **1. Pre-Conclusion Literature Gate (Ideation / Recommendation)**: Every recommended direction, track comparison, or gap claim was preceded by adversarial cross-community search (Template 1) and primary-text inspection of the 3–5 closest 12–24 month papers (Template 2); no unverified seed is presented as a ranked recommendation or conclusion.
-- [ ] **2. Single-Tension Test**: The proposal revolves around one coherent core question; no secondary pillar is stitched in merely to satisfy a project label, dodge a collision with extra qualifiers, or reuse old repo code.
-- [ ] **3. Invariance vs. Adaptation Ground-Truth Check**: Every perturbation/wrapper claimed to require "invariance" has been checked to preserve the true optimal answer/policy (never conflating surface noise with functional constraints or few-shot examples).
-- [ ] **4. Zero-Extra-Cost Baselines**: Every white-box probe/router explicitly benchmarks against free signals from the same forward pass (paired logits, entropy, top-2 margin) and external text baselines on identical splits.
-- [ ] **5. Tensor Dim & Readout Position**: Cross-family features are dimension-compatible (no raw `h_s - h_b` across incompatible hidden sizes) and readouts occur at semantically valid token positions.
-- [ ] **6. Actual Inference-Stack GPU-h Budget**: Total tokens, tail truncation length, and batching engine (continuous batching + prefix cache vs. padded HF) are calculated and feasible.
-- [ ] **7. Real Engineering ROI**: Reported efficiency gains reflect real deployment trade-offs (wall-clock latency, white-box access assumptions, fallback behavior on failures) rather than offline-only metric gaming.
-- [ ] **8. Micro-Pilot Gate + 0-Compute Dual Stress Test**: Pre-registered pilot stop-loss thresholds exist, and gate/metric formulas passed algebraic expansion + extreme-positive + paired-null Monte Carlo checks.
-- [ ] **9. Conditioned Honest Venue Band**: Target venues are stratified by outcome scenarios (upside / baseline / null) with zero pre-pilot promises of top-tier acceptance.
-- [ ] **10. Construct, Abstraction & Attribution Hygiene**: Terms are measurable and interface-scoped (no vague "strong/weak" or "local vs. cloud"); abstraction levels stay isolated; cost vs. accuracy vs. 0→1 functionality and tool attribution are separated; Top-Down boundaries precede Bottom-Up generalization without decorative formalism.
+所有裁决一律遵守**「先证据 → 再推理 → 后结论」**的书写顺序。
+
+### 4.1 遇到强撞车论文时：追问对手理论/机制的 6 个边界问题
+
+| 追问维度 | 钻进对手证明/机制内部要问的问题 | 原文定位与核查结论 |
+|---|---|---|
+| **1. 隐含前提** | 对手的证明或方法悄悄依赖了哪条未明说、未检验的结构假设？ | `<章节/公式定位 + 结论>` |
+| **2. 覆盖范围** | 对手机制真正能覆盖哪些输出/现象？有哪些看似可达却落在覆盖外的盲区？ | `<章节/公式定位 + 结论>` |
+| **3. 逆命题失效点** | 充分条件成立了，逆命题/必要性在哪一层会断掉？断掉暴露了什么？ | `<章节/公式定位 + 结论>` |
+| **4. 极端退化情况** | 取等号、空输入、零噪声或临界边界时，结论会暴露什么退化现象？ | `<章节/公式定位 + 结论>` |
+| **5. 核心引理极限** | 对手最关键的那一步推导，本质上还能不能再往前多走一步？ | `<章节/公式定位 + 结论>` |
+| **6. 停在这是本质限制还是技术没做下去** | 对手止步于此，是因为客观结构必然限制，还是证明技巧偶然没跟上？ | `<章节/公式定位 + 结论>` |
+
+### 4.2 证伪优先台账与三种“换壳拼接”自查（立项 vs 彻底否决同等严密）
+
+- **若裁决为「批准进入微型试点」** —— 必须先记录以下主动推翻尝试为何失败：
+  - `[直接撞车排查]`：`<近邻论文 X：原文证据 → 推理 → 为何没有直接覆盖我的核心改进>`
+  - `[机械推导排查]`：`<近邻论文 Y：原文证据 → 推理 → 为何换变量/加约束/拼两篇推不出我的核心改进>`
+  - `[换名重包装排查]`：`<近邻论文 Z：原文证据 → 推理 → 为何不是同一语义操作换个叫法>`
+  - **三种常见“换壳拼接”排查（须从整体输入输出映射上分离，不能靠缺某个次要字段报错凑数）**：
+
+| 常见换壳写法 | 针对近邻构造的最强拼接方案 | 排查结果（已彻底分离 / 仍可等价替代 / 尚未尝试） | 整体映射分离依据（原文证据 → 推理 → 分离结论） |
+|---|---|---|---|
+| **事后贴标签** | `<跑完近邻方法后，只在结果上补贴标签/阈值/过滤>` | `<已彻底分离>` | `<整体输入输出映射为何不同，而非单维度取空>` |
+| **仅扩字段格式** | `<输出里加几个新字段，底层仍沿用近邻的判断逻辑>` | `<已彻底分离>` | `<整体输入输出映射为何不同>` |
+| **换个名字重包装** | `<把近邻的对象、角色或字段对调改名>` | `<已彻底分离>` | `<整体输入输出映射为何不同>` |
+
+- **若裁决为「彻底否决（与批准立项同等严密）」** —— 必须基于**正式发表论文**（不能仅凭预印本）且已完成 6 个边界问题追问：
+  - `[直接覆盖证据]`：`<已正式发表论文 X（DOI/会议）：原文证据 → 推理 → 如何逐项覆盖对象/信息/操作/目标/条件/结论>`
+  - `[机械推导证据]`：`<已正式发表论文 Y（DOI/会议）：原文证据 → 推理 → 如何由已有结果加标准约束或换名机械推出>`
+  - `[有价值的收尾结论]`：`<撞车脉络总结、机械推导轨迹，以及修正后的科研或工程决策建议>`
+
+---
+
+## 模板五 —— 立题与逻辑十项红线核对清单
+
+- [ ] **1. 先搜后说、先读原文**：所有方向推荐与缺口判断均已先完成多角度检索（模板 2.1）、三栏《危险撞车论文表》（模板 2.2）与核心原文核对（模板 3）；未核查的灵感没有当成正式结论推荐。
+- [ ] **2. 三层独立与路径锁定**：研究大方向、具体小问题、成果架构（期刊单一主线 vs 博士三章联动）、核心待验证命题逐层过关、互不代偿；已锁定唯一主切入方式与唯一主成果形式，“领域词回代”反平凡测试已通过。
+- [ ] **3. 立项前零数值与范围纪律**：立题锁定前零跑分、零摸底脚本；此处只写计划内适用范围与排除边界（实验后的五维泛化披露留待实验审计阶段）。
+- [ ] **4. 撤稿核查与口径一致**：关键文献已核查 DOI、出版资格（正式发表 vs 预印本预警）及撤稿/勘误记录；四栏《结果口径核对表》已重算原表并与作者宣传核对，冲突时按最保守口径采信。
+- [ ] **5. 6 个边界追问、证伪台账与换壳排查**：被覆盖时已穷尽 6 个边界问题；证伪台账与“事后贴标签 / 仅扩字段格式 / 换个名字重包装”整体映射分离已通过（或已附上同等严密的彻底否决证据）；全文严格按「先证据 → 再推理 → 后结论」书写。
+- [ ] **6. 单一核心矛盾与不变性核查**：全方案围绕单一核心矛盾，没有硬拼模块；所有“保持不变”的扰动都已核实确实未改变真实最优解。
+- [ ] **7. 零额外成本基线、维度与真实算力**：白盒特征已对比同次前向免费基线（概率差、熵、间隔）；跨模型维度与取词位置已核对；按真实推理引擎算清全grid算力预算。
+- [ ] **8. 真实工程性价比与微型试点门禁**：收益反映真实部署代价与失败回退成本；预先注册的微型试点止损条件已准备好交由 `experiment-redline-audit` 做零算力双压测。
+- [ ] **9. 客观分层投稿预期**：按理想 / 基准 / 零结果分级评估去向，试点数据出来前绝不许诺顶会/顶刊录用。
+- [ ] **10. 概念清晰、抽象隔离与归因洁癖**：禁用模糊形容词与部署代词；抽象层与外部工具贡献已隔离；先做自上而下理论推导再扫雷，无装饰性数学黑话。

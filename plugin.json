@@ -1,7 +1,7 @@
 {
   "name": "llm-research",
   "displayName": "LLM-research",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "logo": "assets/logo.png",
   "description": "End-to-end LLM research discipline toolkit: literature novelty & framing audits, pre-compute experiment redline audits, multi-account Colab/GPU execution ops, and multi-session closed-loop research orchestration.",
   "repository": "https://github.com/Robin9989Law/llm-research",

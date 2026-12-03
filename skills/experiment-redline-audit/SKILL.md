@@ -21,9 +21,11 @@ Before handing an implementation branch to an independent reviewer, the Builder
 must execute every check in `./references/builder_preflight_checklist.md`
 (rendered-prompt zero-leak scan, embedded JSON/schema validity, generator
 anti-degeneracy & chance-null verification, hardware memory/KV-cache math,
-incremental atomic flushing, and idempotent `--resume`). Shifting deterministic
-0-compute checks left cuts multi-round rework loops without replacing Step 1's
-independent isolated review.
+incremental atomic flushing, idempotent `--resume`, incomplete-arm gating,
+positive/negative smoke controls & deterministic binary futility checks, and
+append-only holdout ledger logging). Shifting deterministic 0-compute checks
+left cuts multi-round rework loops without replacing Step 1's independent
+isolated review.
 
 ## Step 1 — Break Self-Review Bias
 
@@ -105,16 +107,33 @@ Inspect every experimental pipeline along these five axes and cite exact
      truncation rates, total-token multiplier, and `actual_eval_cost - target_budget`;
      never attribute low scores to method failure when a single stage suffers
      `> 10%` truncation under tight caps.
-4. **Split Discipline & Post-Hoc Separation**
+4. **Split Discipline, Holdout Ledger & Post-Hoc Separation**
    - Confirm no algorithm, threshold, or rule was tuned after inspecting test-set
      metrics and then reported as a pre-registered primary result on the same
-     split. Any post-hoc fix must report pre- vs post-fix side-by-side and be
-     validated on a fresh held-out split.
+     split. Any post-hoc fix must report pre- vs post-fix side-by-side, stay
+     explicitly labeled exploratory, and be validated on a fresh held-out split.
+   - **Append-Only Holdout Access Ledger (`只追加不篡改的保留集访问账本`)**: Every
+     split read must be logged in `.research/holdout_access.jsonl` via
+     `python3 ./scripts/audit_dataset.py --record-holdout --dataset-file <PATH> --split <SPLIT> --run-kind <explore|smoke|tune|confirm|final_eval>`.
+     Before any confirmatory run (`confirm` / `final_eval`), run `--check-holdout`;
+     if the same dataset SHA-256 was previously touched in `explore`, `smoke`,
+     or `tune`, the script blocks execution with `HOLDOUT_CONTAMINATION` (exit 1)
+     and refuses to append.
+   - **Exploration Firewall (`探索期防火墙`)**: Keep exploratory numbers and
+     post-hoc analyses out of frozen main tables/claims unless explicitly marked
+     exploratory (automated via `./scripts/audit_paper.py claim-hygiene`).
 5. **Result Sanity & Statistical Rigor**
-   - **Pre-Compute Metric & Gate Stress Check**: Verify any decomposed metric or
-     pre-registered gate (e.g., `D_bias`, pass thresholds) algebraically and via
-     0-compute synthetic counterexamples; confirm correlated cells (such as
-     shared-generation channels) are not double-counted as pseudo-replicates.
+   - **Pre-Compute Metric, Power & Gate Stress Check**: Verify any decomposed
+     metric or pre-registered gate algebraically and via 0-compute synthetic
+     counterexamples using `./scripts/audit_stats.py` (zero-dependency stdlib):
+     - `mcnemar`: exact paired McNemar binomial test (`--b01`/`--b10` or
+       `--input` JSONL, optional `--correction bonferroni --n-tests K`,
+       `--require-significant`);
+     - `power`: Connor (1987) paired two-sided sample-size check (`--p01`, `--p10`,
+       `--alpha`, `--power`) before sizing confirmatory runs;
+     - `null-check`: balanced Rademacher sign-flip Monte Carlo + exact
+       Clopper-Pearson upper CI (`--input` or `--diffs`, `--draws`, `--min-draws`,
+       `--max-fpr`, `--seed`) to confirm false-positive control under paired nulls.
    - **Apples-to-Apples Key-Set Invariant & Consolidator Round-Trip**: Before
      comparing two methods or suites, assert `set(A.by_task.keys()) == set(B.by_task.keys())`
      and matching per-task `n` (never diff summaries solely by field labels like
@@ -123,9 +142,22 @@ Inspect every experimental pipeline along these five axes and cite exact
      master JSONs directly against each raw mode/field in source JSONs.
    - **Strict Inequality & Item-Clustered Bootstrap Rule**: Separate `beat` (`>`)
      from `non_inferior` (`>=` plus pre-registered TOST) in boolean flags; when
-     pooling decisions across `K` models/templates over the same `N` items, use
-     item-clustered bootstrap by `item_id` rather than treating `K * N` as
-     independent binomial draws.
+     pooling decisions across `K` models/templates over the same `N` items, run
+     `./scripts/audit_stats.py cluster-bootstrap --input <JSONL> --treatment <ARM> --control <ARM> --expected-arms <LIST> [--non-inferiority-margin <M>]`
+     (which resamples by `item_id`, computes the Phipson–Smyth (2010) p-value
+     `(k + 1) / (n_boot + 1)`, checks `--non-inferiority-margin`, and exits 2
+     with `INCOMPLETE_MISSING_ARMS` if any expected arm is absent or item sets
+     mismatch across arms).
+   - **Smoke Positive/Negative Controls & Deterministic Binary Futility Stop**:
+     When applicable, partition small-sample smoke probes into disjoint
+     **positive-control** (`effect >= min`) and **negative/placebo-control**
+     (`|effect| <= max`, `max < min`) subsets and re-score directly from raw
+     outputs before scaling up. Early stopping during a run is permitted **only**
+     for deterministic binary unit-pass/executability thresholds (`0 <= s <= n <= N`,
+     `0 < q <= 1`) when passing all remaining `N - n` items still cannot reach
+     `q`: `(s + (N - n)) / N < q`. **Statistical p-value peeking is strictly
+     prohibited**: never stop a confirmatory experiment early based on interim
+     p-values without a pre-registered alpha-spending boundary.
    - **Constrained-GPU VRAM/KV-Cache Budget & Resumable Staging**: Before launch,
      verify `weights + kv_cache(batch_size, max_seq_len) + headroom <= 0.88 * VRAM`
      per model, explicit device pinning (avoiding silent CPU offload), OOM
@@ -186,6 +218,23 @@ boilerplate in `./examples/test_redlines_template.py`):
    embedded JSON examples, verify nested `<think>` boundary cases, test generator
    chance-null FP caps, and verify partial-run `--resume` idempotency using
    `./examples/test_redlines_template.py`.
+10. **Theory Four Witnesses & Test-Authenticity Guards**:
+    - **Four Falsifiable Theory Witnesses (`check_theory_four_witnesses`)**: For
+      any theoretical claim, prove all four witnesses in plain, non-tautological
+      form: (1) `minimal_positive` (passes on a minimal non-trivial case),
+      (2) `nonzero_nuisance` + `sensitivity_control` (applies genuine non-zero
+      perturbation and proves a non-zero sensitivity delta rather than passing
+      on zero-noise inputs), (3) `boundary_or_limit` (behaves correctly at
+      extreme/boundary regimes), and (4) `premise_removal` + `mechanism`
+      (removing the key assumption MUST fail/raise, with a concrete failure
+      mechanism that rejects empty phrases like “恒真” / `tautology` /
+      `always true`).
+    - **Real-Call Verification (`check_tests_reference_symbols` & `ImplementationCallGuard`)**:
+      Use `check_tests_reference_symbols` (AST reachable-call check, ignoring
+      `if False:` dead branches and local stubs) and runtime
+      `ImplementationCallGuard` / `ImplementationCallGuard.patch(...)` (for
+      dynamically loaded modules or `assert_called(min_calls=1)`) so tests
+      cannot pass by exercising hollow mocks instead of the real code.
 
 **Red-First Rule**: Whenever adding a counterexample test for a suspected or
 newly fixed flaw, verify first that it **fails RED** on the buggy code before
@@ -203,7 +252,20 @@ Report findings concisely with zero hype or hedging:
 4. **Minimal Remediation Sequence**: Prioritize **0-compute fixes** (code bugs,
    disjoint splits, re-grading, honest naming, claim scoping) before recommending
    any new GPU/compute runs.
-5. **Notion Sync (if configured)**: If the project has an active Notion research
+5. **5-Dimensional Generalization Disclosure Table (`五维泛化性披露表`)**: In
+   every GO / CONDITIONAL deliverable (matching `rules/AGENTS.md` 评估原则 5),
+   explicitly disclose empirical coverage vs. untested boundaries across all five
+   dimensions—never claim general validity for unmeasured cells:
+
+   | Dimension | Status (`已实测 (run_id)` / `未知 (unknown)`) | Exact Tested Scope or Boundary Explanation (`已测范围或未测边界说明`) |
+   | :--- | :--- | :--- |
+   | `model_family`（模型家族） | e.g., `已实测 (run_20261203)` or `未知 (unknown)` | List tested model families or explicitly state untested families |
+   | `architecture`（架构） | e.g., `已实测 (...)` or `未知 (unknown)` | Dense/MoE/encoder-decoder tested vs. untested architectures |
+   | `scale`（参数规模） | e.g., `已实测 (...)` or `未知 (unknown)` | Exact parameter range tested vs. untested scales |
+   | `task`（任务类型） | e.g., `已实测 (...)` or `未知 (unknown)` | Tested task domains/formats vs. unverified domains |
+   | `deployment`（部署与推理条件） | e.g., `已实测 (...)` or `未知 (unknown)` | Serving engine, quantization, prompt/budget regime vs. untested setups |
+
+6. **Notion Sync (if configured)**: If the project has an active Notion research
    notebook (see `../research-novelty-and-framing-audit/references/notion_workspace_blueprint.md`),
    append a numbered row with a `YYYY-MM-DD HH:mm` timestamp recording the
    verdict, P0/P1 findings summary, and exact verified command outputs to
@@ -211,17 +273,36 @@ Report findings concisely with zero hype or hedging:
 
 ## Step 5 — Manuscript & Artifact Closure Gate
 
-Whenever remediation, directory refactoring, or baseline additions complete, verify all four sync gates in the same pass before declaring closure:
+Whenever remediation, directory refactoring, or baseline additions complete, verify all five sync gates in the same pass before declaring closure (using `./scripts/audit_paper.py` where applicable):
 
-1. **Thesis `.tex` Blacklist Scan**: Run a regex scan over all manuscript `.tex`
-   files confirming zero unresolved `pending`/`TODO` placeholders and zero
-   retracted/leaked legacy headline metrics.
-2. **Bibliography & PDF Build Cleanliness**: Ensure every compared baseline or
-   prior work added to text/tables is present in `.bib` and builds cleanly
-   (`biber` + `pdflatex`/`latexmk`) with zero undefined citations or references.
-3. **Human Audit Pack Accountability**: Pair every staged blind-review CSV with
+1. **Thesis `.tex` Sync & Blacklist Scan (`audit_paper.py tex-sync`)**: Run
+   `python3 ./scripts/audit_paper.py tex-sync --metrics <METRICS_JSON> --write-macros <MACROS_TEX> --tex-files <TEX...> --withdrawn-numbers <OLD...> --blacklist TODO,pending,TBD [--strict-table-numbers]`
+   to regenerate number macros directly from verified JSON and confirm zero
+   unresolved `TODO`/`pending`/`TBD` placeholders, zero retracted/withdrawn
+   numbers, and no un-macroed table numbers.
+2. **Bibliography, SVG & PDF Build Cleanliness (`bib-check`, `svg-check`)**:
+   - Run `python3 ./scripts/audit_paper.py bib-check --bib <REF_BIB> --tex-files <TEX...>`
+     to verify brace-balanced BibTeX syntax, zero duplicate keys, and zero
+     missing citations, then build cleanly (`biber` + `pdflatex`/`latexmk`).
+   - Run `python3 ./scripts/audit_paper.py svg-check --metrics <METRICS_JSON> --svg-files <SVG...> [--tol 1e-6]`
+     to verify annotated figure values (`data-series`/`data-metric`/`data-value`)
+     match `metrics.json`.
+3. **Claim Hygiene & Generalization Disclosure (`claim-hygiene` + `五维泛化性披露表`)**:
+   Run `./scripts/audit_paper.py claim-hygiene` across its three explicit modes:
+   - `--exploration-firewall --explore-files <EXPLORE...> --frozen-files <TEX...>`
+     (optional `--exempt-numbers` / `--bib-text`): blocks exploratory 3+ sig-fig
+     numbers from leaking into frozen main text;
+   - `--check-exploratory-labels --draft-files <DRAFT...> --keys <KEY...>`:
+     ensures every post-hoc/exploratory result key is explicitly labeled
+     exploratory (`探索性结果` / `标为探索性` / `exploratory`) and never
+     promoted as primary;
+   - `--check-vague-words --files <FILES...>` (opt-in): flags unquantified
+     vague words (e.g., `strong`/`weak`/`hard`/`easy` or `显著提升` without
+     statistical support).
+   Confirm the manuscript/report includes the complete **5-Dimensional Generalization Disclosure Table (`五维泛化性披露表`)** matching Step 4.
+4. **Human Audit Pack Accountability**: Pair every staged blind-review CSV with
    a read-only `--check-status` and fail-loud `--score` validator so unfilled
    ratings never silently pass or get guessed.
-4. **Zero-Env Full-Repo CPU `pytest`**: Run all repo CPU test suites with
+5. **Zero-Env Full-Repo CPU `pytest`**: Run all repo CPU test suites with
    plain `pytest` (no manual `PYTHONPATH` workarounds) and confirm zero stale
    import paths or silent skips outside documented optional hardware deps.

@@ -54,7 +54,7 @@ curl -sS -X POST \
     ${PROJECT_FIELD}\"title\": \"<project_name> | 评审会话 (Blind Reviewer)\",
     \"model\": \"pro\",
     \"tags\": [\"research-reviewer\"],
-    \"prompt\": [{\"text\": \"You are the Independent Blind Reviewer (评审会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Enforce @skill:experiment-redline-audit and LLM-research rules: audit plans, pushed commit SHAs, file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to ${ANTIGRAVITY_CONVERSATION_ID}. Never edit implementation code directly. Acknowledge readiness to Coordinator now.\"}]
+    \"prompt\": [{\"text\": \"You are the Independent Blind Reviewer (评审会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Enforce @skill:experiment-redline-audit and LLM-research rules: delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to ${ANTIGRAVITY_CONVERSATION_ID}. In waiting mode while Coordinator executes GPU gates, archive non-blocking doc closeout reports locally and withhold sending until blocking gates clear. Never edit implementation code directly. Acknowledge readiness to Coordinator now.\"}]
   }"
 # Save returned .conversation.id as <reviewer_session_id>
 ```
@@ -71,7 +71,7 @@ curl -sS -X POST \
     ${PROJECT_FIELD}\"title\": \"<project_name> | 实验会话 (GPU Experiment Runner)\",
     \"model\": \"pro\",
     \"tags\": [\"research-gpu-runner\"],
-    \"prompt\": [{\"text\": \"You are the Remote GPU Experiment Runner (实验会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Follow @skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, clean git pull --ff-only to pinned commit SHAs, smoke-first + atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, and never resume over STOP & FIX tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via send_message to ${ANTIGRAVITY_CONVERSATION_ID}.\"}]
+    \"prompt\": [{\"text\": \"You are the Remote GPU Experiment Runner (实验会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Keep your main context focused on GPU keep-alive crons, message routing, and verified summaries, delegating concrete remote sync, 0-GPU pre-sync, smoke/full runs, and result pulls/checks via invoke_subagent. Follow @skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, pinned commit SHA sync (git pull --ff-only or git archive parity sync), smoke-first + atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, and never resume over STOP & FIX tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via send_message to ${ANTIGRAVITY_CONVERSATION_ID}.\"}]
   }"
 # Save returned .conversation.id as <gpu_session_id>
 ```
@@ -151,10 +151,12 @@ Actions allowed while on HOLD:
 ```text
 [STATE: 0-GPU PRE-SYNC | GPU COMPUTE STILL ON HOLD]
 Pinned Target: `<commit_sha>` (reviewer audit in progress; do NOT run GPU evals yet)
-Run only 0-GPU prep steps:
+Delegate via `invoke_subagent` (run only 0-GPU prep steps):
 1. Archive any prior tainted outputs to `<outputs_dir>/archive_<reason>/`.
-2. `git fetch origin && git checkout <branch> && git pull --ff-only` -> confirm `HEAD == <commit_sha>`.
-3. Run `<venv>/bin/pytest -q` and `--dry-run-scan-only --seed <smoke_seed>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`.
+2. Sync remote code cleanly to `<commit_sha>`:
+   - If remote workspace has `.git`: `git fetch origin && git checkout <branch> && git pull --ff-only` -> confirm `HEAD == <commit_sha>`.
+   - If remote Colab workspace has no `.git` (e.g. `/content/<repo>`): upload/extract `git archive <commit_sha>` and verify 100% file parity (0 mismatches) against local `<commit_sha>`.
+3. Run `<python_or_venv> -m pytest -q` and `--dry-run-scan-only --seed <smoke_seed>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`.
 4. Confirm VRAM / cached model weights ready and report readiness while staying on HOLD.
 ```
 

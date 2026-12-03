@@ -54,8 +54,8 @@ Coordinator and spawn two standalone peer sessions via `ConversationService`
 | :--- | :--- | :--- |
 | **Main Coordinator** (Main Session) | Routes messages (`send_message`), tracks gates, enforces execution priority, summarizes verified outcomes, answers user Q&A | Never write/patch non-trivial code inline in main context (delegate to coding subagent); never self-approve gates; never fabricate unverified metrics |
 | **Coding Subagents** (`invoke_subagent`) | Implement code fixes, write adversarial `RED->GREEN` tests, run local CPU checks (`pytest`, `--dry-run-scan-only`), sync docs | Never push unverified diffs or launch remote GPU runs |
-| **Independent Blind Reviewer** (Peer Session) | Runs adversarial `LLM-research` audits on plans, pushed `commit SHA` diffs, small-N GPU smokes, and full runs; archives `reviews/*.md` | Never edits implementation code directly or relies on author summaries without verifying `file:line` & outputs |
-| **Remote GPU Executor** (Peer Session) | Manages GPU provisioning/keep-alive, pulls pinned `commit SHA` (`git pull --ff-only`), runs smoke & full evals with atomic `.jsonl` + `--resume` | Never launches GPU training/eval without Coordinator's post-signoff Go; never resumes over `STOP & FIX` stale artifacts |
+| **Independent Blind Reviewer** (Peer Session) | Delegates clean-slate `LLM-research` audits via `invoke_subagent` on plans, pushed `commit SHA` diffs, small-N GPU smokes, and full runs; archives `reviews/*.md` | Never edits implementation code directly or relies on author summaries without verifying `file:line` & outputs |
+| **Remote GPU Executor** (Peer Session) | Keeps main context light for GPU keep-alive crons (`*/25`), message routing, and summaries; delegates concrete sync, `0-GPU Pre-Sync`, smoke/full launches, and result pulls/checks via `invoke_subagent` (`gpu-experiment-runner`) | Never launches GPU training/eval without Coordinator's post-signoff Go; never resumes over `STOP & FIX` stale artifacts; never runs heavy multi-step execution directly in main context |
 
 *Pair with `@skill:experiment-redline-audit` for test design and
 `@skill:colab-gpu-experiment-ops` for Colab/VRAM hardware execution.*
@@ -70,7 +70,8 @@ Coordinator and spawn two standalone peer sessions via `ConversationService`
    - Commit & push clean tree to `origin/main`, record short `commit SHA` + `eval_manifest.set_sha256` + `content_manifest.set_sha256`.
    - Submit `commit SHA`, `file:line` audit map, and exact check outputs to Reviewer (`send_message`).
 3. **Stage 2 — Pre-GPU Idle Prep (`HOLD`) & Written Smoke Gate**:
-   - While awaiting Reviewer sign-off, GPU Executor remains on **`HOLD`** for GPU compute. Optionally dispatch **`0-GPU Pre-Sync`** (`git pull --ff-only`, archive old artifacts, run remote `pytest` & `--dry-run-scan-only` manifest check, confirm VRAM/model cache) so execution starts immediately on sign-off.
+   - While awaiting Reviewer sign-off, GPU Executor remains on **`HOLD`** for GPU compute. Optionally dispatch **`0-GPU Pre-Sync`** (sync pinned `commit SHA` via `git pull --ff-only` or `git archive` + file-parity check on `.git`-free Colab runtimes, archive old artifacts, run remote `pytest` & `--dry-run-scan-only` manifest check, confirm VRAM/model cache) so execution starts immediately on sign-off.
+   - If Reviewer issues `STOP & FIX` after a `0-GPU Pre-Sync`, treat that pre-synced `commit SHA` as superseded and require a fresh `0-GPU Pre-Sync` on the new fixed SHA before unlocking Smoke.
    - Only **after** Reviewer signs off the exact `commit SHA`, dispatch `--smoke-n` (small sample, dedicated smoke seed) to GPU Executor.
 4. **Stage 3 — Smoke Audit Gate -> Full-Scale Launch**:
    - Return Smoke JSON + `dev` convergence + truncation/class-balance + manifest hashes to Reviewer.
@@ -87,6 +88,6 @@ Trigger immediately if Reviewer emits `STOP & FIX` OR Smoke/Executor hits a redl
 3. **Subagent Red->Green Patch**: Dispatch coding subagent to (a) archive/verify response doc (`reviews/YYYY-MM-DD_*_response.md`), (b) fix root cause + add deterministic adversarial `RED->GREEN` unit test catching the exact failure mode, and (c) re-run full `0-compute` suite.
 4. **Re-Audit Loop**: Push new `commit SHA` -> obtain Reviewer re-audit sign-off -> re-run `Smoke` before unlocking full scale.
 
-## 4. Compute-Priority Scheduling Rule
+## 4. Compute-Priority Scheduling & Waiting-Mode Deferral Rule
 
-When a remote GPU node is provisioned and sitting idle on `HOLD`, ask Reviewer to **prioritize the blocking `commit SHA` code/smoke gate sign-off** ahead of parallel non-blocking post-hoc audit reports, preventing paid compute idle waste without ever bypassing a correctness gate.
+When a remote GPU node is provisioned and sitting idle on `HOLD`, ask Reviewer to **prioritize the blocking `commit SHA` code/smoke gate sign-off** ahead of parallel non-blocking post-hoc audit reports, preventing paid compute idle waste without ever bypassing a correctness gate. While Coordinator is actively executing or unblocking a compute gate, Reviewer operates in **waiting mode**: archive completed non-blocking documentation/closeout reports locally in `reviews/` first and withhold sending them until the blocking GPU gate clears (avoiding interrupting Coordinator's active context).

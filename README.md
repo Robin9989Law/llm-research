@@ -1,101 +1,123 @@
-# LLM 科研全流程严选 (`llm-research`)
+<div align="center">
+  <img src="assets/logo.png" alt="llm-research logo" width="108" />
+  <h1>LLM 科研全流程严选 (<code>llm-research</code>)</h1>
+  <p><strong>把“防泄题、防假阳、防空转、防口嗨”落到确定性程序上的轻量科研防坑工具包</strong></p>
 
-面向机器学习与大模型（ML/LLM）科研的端到端防坑、审计与执行工具包：把**全局防口嗨认知纪律**、**开题查新与精读审计**、**上卡前实验红线与统计图表体检**、**多账号 Colab GPU 运维与指纹隔离预计算**、**三会话闭环科研编排**、**右侧栏中文科研看板（MCP App）**、**`.tex` 论文写作润色**以及**投稿前 3 路模拟审稿与互盲返修打包**整合成一套可直接落地的规范流水线。
+  <p>
+    <img src="https://img.shields.io/badge/version-v0.12.1-2563eb?style=flat-square" alt="version v0.12.1" />
+    <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
+    <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
+    <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
+    <img src="https://img.shields.io/badge/rules-3.8_KB_slim-0d9488?style=flat-square" alt="3.8 KB slim rules" />
+    <img src="https://img.shields.io/badge/tests-129_passed-15803d?style=flat-square" alt="129 passed" />
+  </p>
 
----
-
-## 四大核心理念
-
-1. **全程大白话，写稿再切学术腔**：所有开题讨论、方案评审、代码体检与问题汇报默认使用平实、直白的简体中文，把数学符号、指标含义和代码缺陷翻成人话；只有在进入正式 `.tex` 论文稿撰写与学术润色阶段，才切换为规范学术用语。
-2. **三成关键数据在前 + 七成白话洞察在后**：汇报实验结果与问题排查时，先用完整句讲清关键数值、样本量与口径含义（约 30%，禁止干堆数字），再用 70% 篇幅讲透因果机制、实际影响与边界条件。
-3. **显卡指纹隔离预计算（等待盲审不空转）**：在等待独立盲审放行（`HOLD`）且 GPU 在线时，不让显卡干等空转，也绝不偷跑未过审代码或 Holdout 盲测集；而是在独立隔离目录按 `input_fingerprint`（联合哈希代码版本、提示词模板、模型权重与解码参数）优先预计算可复用的原始生成（`raw_generations.jsonl`）、共享缓存与增量分片，输入一改自动作废重算。
-4. **按科研阶段按需加载，不撑爆上下文**：依托渐进式披露（Progressive Disclosure），只按当前所处科研阶段读取对应技能文档与参考手册，严禁在早期立题或跑实验时把后续写稿、返修长文档一股脑灌入上下文。
-
----
-
-## v0.12.0 新增：右侧栏中文科研看板（MCP App）
-
-`v0.12.0` 内置纯 Python 标准库驱动的 MCP App 科研驾驶舱看板（`dashboard/server.py` + `dashboard/assets/dashboard.html`），无需安装额外依赖即可实时透视科研项目进度与红线健康度。
-
-- **两处快捷入口**：
-  1. **右侧栏 `+` 菜单入口**：通过 MCP 工具的 `aux_pane` 扩展点，直接在 Antigravity 右侧辅助栏打开**「科研看板」**；
-  2. **任意对话一问即开**：在对话中直接让助手“打开科研看板”或“刷新科研驾驶舱”，即可调用 `open_research_dashboard` 弹出面板并返回 3 行中文摘要。
-- **五大功能分页与核心视图**：
-  - **4 阶段 + 12 里程碑交付物门禁**：在「总览」与「阶段进度」页实时追踪**「1 立题查新」「2 跑卡实验」「3 写 .tex 稿」「4 模拟审稿」**四大阶段及对应的 12 项核心交付物/门禁状态（覆盖查新台账、精读卡审计、方案门禁、数据零泄露审计、显卡指纹预计算台账、统计功效与对比审计、双格式异常记录、`.tex` 同步与引用/DOI 体检、插图字号/SVG 与数字一致性校验、待人工补填清零、3 路模拟审稿与互盲返修包 `audit_rebuttal` 校验）。状态严格依据仓内真实产物与审计报告判定，未检测到文件一律标为「未开始」。
-  - **显卡预计算热力矩阵**：支持在**「实验臂 × 分片预计算矩阵」**与**「红线检查热力格」**之间一键切换——前者只比对输入指纹、文件体积、行数与修改时间；后者集中展示数据隔离、统计功效、引用/DOI、图字号/SVG、数字一致性、精读卡与 Rebuttal 七大红线状态。
-  - **工具健康时间线**：在**「红线体检健康时间线」**中按运行时间展示 5 个体检脚本的历史通过率与逐次运行摘要，方便定位最近一次拦截或回退原因。
-  - **只读安全白名单**：看板采集器严格校验项目根路径（硬拦截 `/`、用户主目录、`.ssh`/`.aws`/`.config`/`.gnupg` 与系统目录），遍历采用 `followlinks=False`、深度 `<= 6`、单文件上限 `2 MiB`，自动跳过 `.env*`、私钥、凭证与 `colab_*.json`；看板内置的 `app_run_cpu_audit` 仅放行 5 个本地体检脚本的只读参数白名单，强制 `--json`、禁用 `--record-holdout` / `--write-macros` 及无离线 fixture 的联网 `--verify-doi`、限制抽样与 Bootstrap 上限 `<= 20000`、防 `-` 开头参数注入、并发 `<= 2` 且单次超时 `<= 30s`。
-  - **Holdout 零泄露隔离**：看板采集器与本地体检运行器永远不读取 Holdout / blind_test / final_test / private_test 数据正文或标签，仅读取 `.research/holdout_access.jsonl` 账本元信息，并在发现探索期与确认期混用时立即标红 `HOLDOUT_CONTAMINATION`。
-  - **用户侧零 Node 依赖**：前端页面已预先离线打包进 `dashboard/assets/dashboard.html`，仓库不存放 `node_modules/`；`mcp_config.json` 仅通过系统自带 `python3` 启动 `dashboard/server.py`，普通用户零 Node.js 环境即可开箱使用。
+  <p>
+    <a href="#-为什么做它四大核心理念">核心理念</a> ·
+    <a href="#-三会话闭环与四阶段流水线">闭环架构</a> ·
+    <a href="#-右侧栏中文科研看板mcp-app">科研看板</a> ·
+    <a href="#-六大按需技能">六大技能</a> ·
+    <a href="#-五枚零依赖体检脚本">体检脚本</a> ·
+    <a href="#-一分钟安装与升级">快速安装</a> ·
+    <a href="#-开源协议与第三方署名">开源协议</a>
+  </p>
+</div>
 
 ---
 
-## 套装内容总览
+> [!IMPORTANT]
+> **轻量高信噪设计（`v0.12.1`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `3,859 B`，**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
-### 1. 全局防口嗨与科研规则
-- **全局防口嗨规则（`global-rules/epistemic-discipline.md`）**：安装到 `~/.gemini/config/rules/epistemic-discipline.md`，在所有会话常驻生效，约定 6 条硬纪律：
-  1. **看清原貌再开口**：引用路径、符号、参数或报错前必先实读，未核实直说未知；
-  2. **先跑实测再报完成**：末次修改后必须亲跑验证并如实汇报通过/失败/跳过数；
-  3. **先通最小闭环，拒空头大话**：先踩实可运行接口与边界检查再扩展；
-  4. **遇错前提直白指出，绝不凑数**：区分已证实事实、证据推断与未知项；
-  5. **去自嗨、少套话、说人话**：禁用虚词吹嘘，评估必列前提、短板与风险；
-  6. **三成关键数据在前、七成白话讲透在后**：完整句报数，重点讲透因果与边界。
-- **科研专属规则（`rules/AGENTS.md`，`v0.12.1` 瘦身版 `~3.8 KB`）**：相比早期 `~10 KB` 版本精简约 60% 常驻上下文，随插件开关启停，保留文献查新六项准则、LLM 实验设计五项原则、实验实现八项铁律与 `reviews/` 只读隔离等全部核心防线；配套可选无门禁排布参考见 `skills/multi-session-research-ops/references/recommended_workspace_layout.md`。
+---
 
-### 2. 六个分阶段专职技能
-1. **`research-novelty-and-framing-audit`（立题查新与精读审计）**
-   - 强制执行「先查后断」门禁，提供 Notion 多库启动蓝图、三层立题拆解（`研究大方向 → 具体小问题 → 核心待验证命题`）、撞车文献六问边界核查、领域术语回代零数值初筛、三类缝合式伪创新反证、精读卡定位核验与降承诺三档（`可交付主线` / `审慎探索` / `边界确认`）校准。
-   - 配套手册：`references/audit_templates.md`、`references/proposal_and_antislop.md`、`references/notion_workspace_blueprint.md`。
-2. **`experiment-redline-audit`（实验红线、统计与图表审计）**
-   - 围绕代码、数据、基线、指标、门禁五轴执行红线审计，提供开发前左移自检清单（Prompt 零泄露扫描、JSON 示例合法性、双极点/零假设校验、显存与 KV-Cache 核算、幂等 `--resume` 等）、对抗式反例单测模板（`examples/test_redlines_template.py`）与五维泛化性披露表。
-   - 配套手册：`references/builder_preflight_checklist.md`、`references/figure_and_reporting_stats.md`。
-3. **`colab-gpu-experiment-ops`（多账号 Colab GPU 运维与指纹预计算）**
-   - 规范 MCP 与 `colab` CLI 多账号状态隔离（`--auth=adc --config`、`COLAB_CLI_ASSIGN_RETRIES=0`）、`G4/A100/H100` 选型分流（`G4` FP64 与 `A100` TTFT 硬件隔离）、`>=80%` 利用率调优、`*/25` 守护保活与 24 小时抢占前备份撤离，以及审查等待期三类可复用指纹预计算方案。
-4. **`multi-session-research-ops`（三会话闭环科研编排）**
-   - 在新科研项目启动时引导搭建「主控窗口 + 独立盲审会话 + GPU 执行会话」三方协作闭环，落实 `GO_PLAN` / `GO_SMOKE` / `GO_FULL` / `GO_CLOSEOUT` / `HOLD` / `STOP & FIX` 门禁流转、2 轮僵局破冰《分歧对照单》、四问实质签字与优先级调度（`P0 > P1 > P2`）。
-   - **省 Token 三档分级流**：按改动风险自动分流——**快车道（免盲审）**处理纯 UI/文案/非核心单测；**轻审车道（省前审）**处理边界明确的小补丁与局部修 Bug；**全套双盲（必走全门禁）**覆盖核心算法、防泄露、主跑与统计口径改动；同时坚持“动笔前先核真源码参数”、锚点交接短模板（`references/handoff_templates.md`）与 ~150k Token 主动压缩换窗。
-5. **`paper-writing-and-polishing`（正式 `.tex` 写稿与学术润色）**
-   - 仅在实验收敛并进入正式论文撰写阶段启用，提供防弱结果粉饰规则（无预注册非劣边际不得宣称“相当”）、`[Evidence needed: ...]` / `[AUTHOR_INPUT_NEEDED: ...]` 双占位符机制、中译英六要素重排、Results 八类瘦身与交付矩阵检查。
-   - 配套手册：`references/section_and_tone.md`、`references/submission_and_layout.md`。
-6. **`mock-review-and-rebuttal`（投稿前模拟审稿与互盲返修）**
-   - 仅用于投稿前模拟同行评议与正式返修（绝不替代实验期独立盲审）。组织 3 路隔离视角基于同一不可变材料包独立审稿并汇总定级，返修阶段为每位审稿人生成互盲 `.tex` 回复与防编造防火墙（严格区分 `VERIFIED_DONE` 与 `REPORTED_DONE_UNVERIFIED`），并联动 `templates/`（`cover-letter.tex`、`response-to-reviewers.tex`、`revised-manuscript-redline.tex`）。
-   - 配套手册：`references/review_and_rebuttal_playbook.md`。
+## 🎯 为什么做它：四大核心理念
 
-### 3. 五个零依赖 Python 标准库体检脚本
-全部脚本仅依赖 Python 标准库，无第三方包安装门槛，均支持 `--json` 输出：
-1. **`audit_paper_card.py`**（`skills/research-novelty-and-framing-audit/scripts/audit_paper_card.py`）：校验精读笔记与论文卡片的页码/结构定位（`page-grounded` / `structure-grounded` / `source-limited`）与图表公式覆盖率。
-2. **`audit_dataset.py`**（`skills/experiment-redline-audit/scripts/audit_dataset.py`）：检查 JSONL 重复 ID、跨切分泄露、平行对齐与标签分布，并通过 `.research/holdout_access.jsonl` 账本封存并校验 Holdout 零污染（`--record-holdout` / `--check-holdout`）。
-3. **`audit_stats.py`**（`skills/experiment-redline-audit/scripts/audit_stats.py`）：提供 McNemar 精确配对检验（`mcnemar`）、Connor 1987 统计功效与样本量估算（`power`）、Rademacher 符号翻转 + Clopper-Pearson 上界零假设检验（`null-check`），以及按 `item_id` 分层的聚类 Bootstrap（`cluster-bootstrap`，支持 Phipson–Smyth p 值、非劣边际与缺臂拦截 `INCOMPLETE_MISSING_ARMS`）。
-4. **`audit_paper.py`**（`skills/experiment-redline-audit/scripts/audit_paper.py`）：涵盖 `tex-sync`、`bib-check`、`svg-check`、`claim-hygiene`，并集成 `_paper_ext/` 五项扩展：`bib-check --verify-doi`（`bib_doi.py`）、`svg-layout-check`、`pdf-text-check`、`fig-lint`（`figure_audit.py`）与 `consistency-sweep`（`consistency.py`）。
-5. **`audit_rebuttal.py`**（`skills/mock-review-and-rebuttal/scripts/audit_rebuttal.py`）：校验返修文稿中 `\RevisedExcerpt` / `\revtext` 与正稿的逐字一致性、逐条意见/回复数量匹配，以及修订标红版（`--redline`）与干净正稿的等价性。
+| 理念 | 解决什么科研翻车点 | 具体怎么落地 |
+| :--- | :--- | :--- |
+| **1. 全程大白话，写稿再切学术腔** | 立题讨论与代码排查堆砌黑话、掩盖真正硬伤 | 全程用平实简体中文讲清因果与影响；**仅在正式 `.tex` 写稿与返修阶段**切换规范学术术语 |
+| **2. 三成数据在前 ＋ 七成洞察在后** | 干堆一堆数字不讲样本量、分母、口径与实际意义 | 汇报严格“30% 完整句关键数值 ＋ 70% 大白话机理解释”，拒绝自嗨吹嘘 |
+| **3. 显卡指纹隔离预计算** | 等独立盲审放行时 GPU 干等空转，或偷跑未过审代码 | 以 `input_fingerprint` 联合哈希版本/提示/参数，在隔离目录先算可复用生成与分片 |
+| **4. 按阶段按需加载，不撑爆上下文** | 早期立题就把写稿、返修长手册一股脑塞进对话窗 | 依托渐进式披露，只读当前阶段对应技能与手册，非科研仓可一键 `agy plugin disable` |
 
-### 4. 本地自测套件
-在仓库根目录运行（不写入字节码，隔离外部 `PYTHONPATH`）：
-```bash
-env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
+---
+
+## 🔄 三会话闭环与四阶段流水线
+
+<div align="center">
+  <img src="assets/architecture.jpg" alt="llm-research 机制结构图" width="960" />
+</div>
+
+<details>
+<summary>📐 展开查看纯文本结构图（Mermaid 版）</summary>
+
+```mermaid
+flowchart LR
+    S0["阶段 1：立题查新 (先查后断)"] --> S1["阶段 2：红线体检与 0 算力压测"]
+    S1 --> G1{"独立盲审签字 (GO_PLAN / GO_SMOKE)"}
+    G1 -- "HOLD 等待期间" --> Pre["GPU 指纹隔离预计算 (防显卡空转)"]
+    G1 -- "STOP & FIX" --> Fix["仅写 *_response.md (reviews/ 只读)"]
+    G1 -- "GO_FULL 放行" --> S2["阶段 3：主实验与聚类 Bootstrap 统计"]
+    S2 --> S3["阶段 4：.tex 宏同步 + 3 路模拟审稿与互盲返修"]
 ```
-覆盖 `tests/` 下全部 12 个测试模块（包含 `test_dashboard_mcp.py`、`test_llm_research_redlines.py`、`test_novelty_nature_ext.py` 等）。
+
+</details>
+
+- **职责物理隔离**：**主控协调窗口**（派发编码、汇总决策）↔ **独立盲审会话**（独立模型，只读写 `reviews/*.md`，四问实质签字与两轮僵局破冰）↔ **远端 GPU 会话**（`*/25` 防闲置保活、24h 抢占迁移与原子 `.jsonl` 执行）。
+- **省 Token 三档分流**：**快车道**（纯 UI/文案/非核心单测，免盲审）· **轻审车道**（局部明确补丁，省前审）· **全套双盲**（防泄露/主跑/统计必走全门禁）；跨会话统一只传 `commit SHA` 与 `文件:行号` 锚点。
 
 ---
 
-## 上下文防膨胀与整包开关
+## 📊 右侧栏中文科研看板（MCP App）
 
-1. **Progressive Disclosure（按阶段按需加载）**：Antigravity 启动时仅加载各技能的简短描述；`SKILL.md` 正文与 `references/` 均按四阶段按需读取：
-   - **立题查新阶段**：仅读 `research-novelty-and-framing-audit`；
-   - **实验、跑卡与多会话评审阶段**：按需读 `experiment-redline-audit`、`colab-gpu-experiment-ops`、`multi-session-research-ops`；
-   - **正式 `.tex` 写稿阶段**：实验收敛后再启用 `paper-writing-and-polishing`；
-   - **模拟审稿与返修阶段**：成稿审校或收到审稿意见后启用 `mock-review-and-rebuttal`。
-2. **长会话换窗与压缩**：单会话接近约 150k Token 时，优先执行 `/compact` 压缩上下文，或通过 `@skill:conversations` 另起新窗口并写入 `scratch/` 交接单继续推进。
-3. **非科研项目整包关闭**：`llm-research` 作为全局插件安装于 `~/.gemini/config/plugins/llm-research`；在纯工程项目中若希望彻底关闭其规则与技能注入，请直接运行：
-   ```bash
-   agy plugin disable llm-research   # 停用插件
-   agy plugin enable llm-research    # 恢复启用
-   ```
-   > 说明：项目级 `.agents/skills.json` 中的 `"exclude"` 仅用于过滤项目本地 `entries`，**不会**屏蔽已启用的全局插件。
+内置纯 Python 标准库驱动的科研驾驶舱（[dashboard/server.py](dashboard/server.py) ＋ 离线预打包单文件 [dashboard/assets/dashboard.html](dashboard/assets/dashboard.html)，约 `584 KiB`），**用户侧零 `node_modules`、零额外依赖**：
+
+- **两处一键唤起**：右侧辅助栏 `+` 菜单打开**「科研看板」**（`aux_pane`），或在任意对话中说“打开科研看板 / 刷新科研驾驶舱”触发 `open_research_dashboard`（返回紧凑结构化概览与 3 行中文摘要）。
+- **4 阶段 × 12 里程碑交付门禁**：实时核对**立题查新 · 跑卡实验 · 写 `.tex` 稿 · 模拟审稿**全部真实产物与审计结果，未检测到产物一律标为未开始。
+- **双模式热力矩阵与健康时间线**：支持在**「实验臂 × 分片预计算矩阵」**与**「7 格红线检查热力格」**之间切换，并按时间展示 5 枚体检脚本历史通过率。
+- **只读白名单与 Holdout 绝对零泄露**：严格封禁 `/`、`$HOME`、`.ssh`/`.config` 等敏感目录及 `--record-holdout` / `--write-macros` / 无 fixture 联网 DOI；永远不读取盲测数据集正文，仅核对 `.research/holdout_access.jsonl` 账本元信息，混用即刻标红 `HOLDOUT_CONTAMINATION`。
 
 ---
 
-## 新机器一键安装与升级刷新
+## 🧩 六大按需技能
+
+| 阶段 | 技能名称 | 核心解决什么问题 | 关键配套参考 |
+| :--- | :--- | :--- | :--- |
+| **01 立题** | [`research-novelty-and-framing-audit`](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、领域回代零数值初筛、三类伪创新反证与精读卡核验 | `audit_templates.md` / `proposal_and_antislop.md` / `notion_workspace_blueprint.md` |
+| **02 红线** | [`experiment-redline-audit`](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、0 算力双极点/零假设压测、统计功效与五维泛化披露 | `builder_preflight_checklist.md` / `figure_and_reporting_stats.md` / `test_redlines_template.py` |
+| **03 算力** | [`colab-gpu-experiment-ops`](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、G4/A100/H100 分流、`>=80%` 利用率调优、`*/25` 保活与指纹预计算 | 异常卡双格式记录与 24h 防回收迁移规程 |
+| **04 协作** | [`multi-session-research-ops`](skills/multi-session-research-ops/SKILL.md) | 三会话闭环创建、`GO_*`/`HOLD`/`STOP & FIX` 门禁、两轮熔断《分歧对照单》与省 Token 分级流 | `handoff_templates.md` / `recommended_workspace_layout.md` |
+| **05 写作** | [`paper-writing-and-polishing`](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排与 Results 八类瘦身 | `section_and_tone.md` / `submission_and_layout.md` |
+| **06 返修** | [`mock-review-and-rebuttal`](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | `review_and_rebuttal_playbook.md` / `templates/*.tex` |
+
+---
+
+## 🛡️ 五枚零依赖体检脚本
+
+全部基于 Python 标准库编写，无需 `pip install` 第三方科研包，均支持 `--json` 严格有限输出（`allow_nan=False`）：
+
+| 脚本 | 核心能力 | 常用自检方向 |
+| :--- | :--- | :--- |
+| **`audit_paper_card.py`** | 精读卡页码/结构定位分级（`page-grounded` / `structure-grounded` / `source-limited`）与漏图漏表检查 | 开题精读质量 |
+| **`audit_dataset.py`** | 样本重复 ID、跨切分泄露、平行对齐与 `.research/holdout_access.jsonl` 盲测零污染校验 | 数据隔离与封存 |
+| **`audit_stats.py`** | McNemar 精确检验、`power`（Connor 1987）、`null-check`（Rademacher + Clopper-Pearson）与按 `item_id` 聚类 Bootstrap | 显著性与缺臂拦截 |
+| **`audit_paper.py`** | `tex-sync`（JSON → `.tex` 宏防漂移）、`bib-check`（+ DOI 核验）、`svg-layout-check`、`pdf-text-check`、`fig-lint`、`consistency-sweep`、`claim-hygiene` | 图表排版与图文一致 |
+| **`audit_rebuttal.py`** | 返修 `\RevisedExcerpt` / `\revtext` 与正稿逐字等价性、逐条数量对齐及标红版一致性校验 | 投稿返修打包 |
+
+<details>
+<summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
+
+- **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`1,483 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话”。
+- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.12.1` 瘦身版 `3,859 B`）**：随插件开关启停，相比早期 `~10 KB` 版本缩减 `60.7%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
+- **全仓单测（12 个测试模块，129 项用例）**：
+  ```bash
+  env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
+  ```
+
+</details>
+
+---
+
+## 🚀 一分钟安装与升级
 
 ```bash
 git clone https://github.com/Robin9989Law/llm-research.git
@@ -103,35 +125,28 @@ cd llm-research
 bash ./scripts/install.sh
 ```
 
-`scripts/install.sh` 会自动完成三件事：
-1. 将插件文件同步至 `~/.gemini/config/plugins/llm-research`；
-2. 将 `global-rules/epistemic-discipline.md` 安装到 `~/.gemini/config/rules/epistemic-discipline.md`（若目标文件存在差异，会先备份到 `~/.gemini/config/rules-backups/`）；
-3. 调用 `agy plugin validate "${PLUGIN_DST}" --strict` 执行严格校验。此外，插件根目录的 `hooks.json`（通过 `scripts/ensure_global_rules.py`）会在会话启动时自动检测并补齐缺失的全局规则。
+`install.sh` 会自动完成：`① 同步插件至 ~/.gemini/config/plugins/llm-research` → `② 备份并更新 ~/.gemini/config/rules/epistemic-discipline.md` → `③ 运行 agy plugin validate --strict 严格校验`。根目录 [hooks.json](hooks.json) 亦会在会话启动时自动检测并补齐缺失的全局规则。
 
-> **升级热刷新提示**：如果在已打开的 Antigravity 会话中升级了本插件且看板服务端正在运行，请在 Antigravity 的 **MCP Servers** 设置页点击刷新，重启 `llm-research_dashboard` 使新版本生效。
+> [!TIP]
+> - **升级后热刷新看板**：若在已打开的 Antigravity 窗口中升级本插件，请在 **MCP Servers** 设置页刷新重连 `llm-research_dashboard`。
+> - **纯工程项目一键静默**：非科研仓库如需临时屏蔽全部科研规则与技能注入，运行 `agy plugin disable llm-research`（恢复用 `agy plugin enable llm-research`）。
 
 ---
 
-## 开源协议与第三方署名
+## ⚙️ 日常维护与扩展
 
-`llm-research`（`LLM-research-plugin`）在立题审视、精读卡校验、图表/PDF/BibTeX/数字一致性体检、返修模板与实验日志规范等方面，参考并适配了以下开源项目与前端运行库，并严格保留对应协议与署名：
+- **更新科研规则**：编辑 [rules/AGENTS.md](rules/AGENTS.md)（严格保持 `<= 10240 B`）。
+- **新增技能 / 修改钩子**：在 `skills/<skill-name>/SKILL.md` 新增技能，或编辑 [hooks.json](hooks.json) / [mcp_config.json](mcp_config.json)。
+- **发版核验**：同步更新 [plugin.json](plugin.json) 与 [dashboard/__init__.py](dashboard/__init__.py) 版本号，跑通全量 `pytest` 与 `agy plugin validate --strict`。
+
+---
+
+## 📄 开源协议与第三方署名
+
+`llm-research` 在立题审视、精读卡校验、图表/PDF/BibTeX/数字一致性体检、返修模板与实验日志规范等方面参考并适配了以下开源项目与前端依赖库，均完整保留对应协议与声明：
 
 - **`innovation-proposition-hunting`**：为立题反证查新、冲突文献审视与可证伪命题收敛流程提供早期方法论来源。
 - **[Yuan1z0825/nature-skills](https://github.com/Yuan1z0825/nature-skills)**（commit `3f036d8`）：
-  - **Apache License 2.0**（全文见 `THIRD_PARTY_LICENSES/nature-skills-Apache-2.0.txt`）：适配用于 `skills/research-novelty-and-framing-audit/scripts/audit_paper_card.py`、`skills/experiment-redline-audit/scripts/_paper_ext/`（`bib_doi.py`、`consistency.py`、`figure_audit.py`）、`skills/mock-review-and-rebuttal/scripts/audit_rebuttal.py` 与 `skills/mock-review-and-rebuttal/templates/`（`cover-letter.tex`、`response-to-reviewers.tex`、`revised-manuscript-redline.tex`），并参考了 Apache-2.0 协议的 `academic-figure-skill` 图表质检流程。
-  - **MIT License**（声明见 `THIRD_PARTY_LICENSES/nature-skills-MIT-notices.txt`）：适配了 `skills/nature-proposal-writer`（`license: MIT`）至 `skills/research-novelty-and-framing-audit/references/proposal_and_antislop.md`，以及 `skills/nature-experiment-log`（`license: MIT`，`author: Jiahao8595`）至 `skills/research-novelty-and-framing-audit/references/notion_workspace_blueprint.md`、`skills/colab-gpu-experiment-ops/SKILL.md` 与 `skills/multi-session-research-ops/references/handoff_templates.md`。
-- **MCP App 看板前端预打包依赖**（完整声明见 `THIRD_PARTY_LICENSES/mcp-app-frontend-notices.txt`）：
-  - `@modelcontextprotocol/ext-apps`、`@modelcontextprotocol/client`、`@modelcontextprotocol/core`（Apache License 2.0 / MIT 过渡协议）
-  - `zod`（MIT License）
-  - `@standard-schema/spec`（MIT License）
-  - `content-type`（MIT License）
-  - `@cfworker/json-schema`（MIT License）
-
----
-
-## 日常维护与扩展
-
-- **更新科研规则**：直接编辑 `rules/AGENTS.md`（总大小保持 `<= 10240` 字节）。
-- **新增专职技能**：在 `skills/<skill-name>/SKILL.md` 下新增技能目录。
-- **修改钩子或 MCP 配置**：编辑根目录 `hooks.json` 或 `mcp_config.json`。
-- **发布版本**：同步更新 `plugin.json` 与 `dashboard/__init__.py` 中的版本号，并通过 `agy plugin validate --strict` 与全量 `pytest`。
+  - **Apache License 2.0**（[nature-skills-Apache-2.0.txt](THIRD_PARTY_LICENSES/nature-skills-Apache-2.0.txt)）：适配用于 `audit_paper_card.py`、`_paper_ext/`（`bib_doi.py`、`consistency.py`、`figure_audit.py`）、`audit_rebuttal.py` 与 `skills/mock-review-and-rebuttal/templates/`（`cover-letter.tex`、`response-to-reviewers.tex`、`revised-manuscript-redline.tex`），并参考了 Apache-2.0 协议的 `academic-figure-skill` 图表质检流程。
+  - **MIT License**（[nature-skills-MIT-notices.txt](THIRD_PARTY_LICENSES/nature-skills-MIT-notices.txt)）：适配了 `skills/nature-proposal-writer`（`MIT`）至 `proposal_and_antislop.md`，以及 `skills/nature-experiment-log`（`MIT`, `author: Jiahao8595`）至 `notion_workspace_blueprint.md`、`colab-gpu-experiment-ops/SKILL.md` 与 `handoff_templates.md`。
+- **MCP App 看板前端预打包依赖**（[mcp-app-frontend-notices.txt](THIRD_PARTY_LICENSES/mcp-app-frontend-notices.txt)）：`@modelcontextprotocol/ext-apps`、`@modelcontextprotocol/client`、`@modelcontextprotocol/core`（Apache-2.0 / MIT 过渡协议），以及 `zod`、`@standard-schema/spec`、`content-type`、`@cfworker/json-schema`（MIT License）。

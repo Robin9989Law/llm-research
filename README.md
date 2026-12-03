@@ -91,14 +91,16 @@ flowchart LR
 
 ## 🧩 六大按需技能
 
+> 每个阶段只按需读取对应技能手册，不一次性塞满上下文（点击中文名称即可直达对应 `SKILL.md` 与中文参考文档）。
+
 | 阶段 | 技能名称 | 核心解决什么问题（含实验与可视化） | 关键配套参考 |
 | :--- | :--- | :--- | :--- |
-| **`01` 立题** | [`research-novelty-and-framing-audit`](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、领域回代零数值初筛、三类伪创新反证与精读卡核验 | `audit_templates.md` / `proposal_and_antislop.md` / `notion_workspace_blueprint.md` |
-| **`02` 红线与绘图** | [`experiment-redline-audit`](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、0 算力双极点/零假设压测、统计功效、**科研绘图配色/误差棒/矢量字号规范**与五维泛化披露 | `builder_preflight_checklist.md` / `figure_and_reporting_stats.md` / `test_redlines_template.py` |
-| **`03` 算力** | [`colab-gpu-experiment-ops`](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、G4/A100/H100 分流、`>=80%` 利用率调优、`*/25` 保活与指纹预计算 | 异常卡双格式记录与 24h 防回收迁移规程 |
-| **`04` 协作** | [`multi-session-research-ops`](skills/multi-session-research-ops/SKILL.md) | 三会话闭环创建、`GO_*`/`HOLD`/`STOP & FIX` 门禁、两轮熔断《分歧对照单》与省 Token 分级流 | `handoff_templates.md` / `recommended_workspace_layout.md` |
-| **`05` 写作与成图** | [`paper-writing-and-polishing`](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排、Results 瘦身与**图表文字一致性收口** | `section_and_tone.md` / `submission_and_layout.md` |
-| **`06` 返修** | [`mock-review-and-rebuttal`](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | `review_and_rebuttal_playbook.md` / `templates/*.tex` |
+| **`01` 立题** | [**立题查新与精读审计**](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、领域回代零数值初筛、三类伪创新反证与精读卡核验 | [查新与边界模板](skills/research-novelty-and-framing-audit/references/audit_templates.md) · [提案与防空话手册](skills/research-novelty-and-framing-audit/references/proposal_and_antislop.md) · [Notion 知识库蓝图](skills/research-novelty-and-framing-audit/references/notion_workspace_blueprint.md) |
+| **`02` 红线与绘图** | [**实验红线、统计与图表审计**](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、0 算力双极点/零假设压测、统计功效、**科研绘图配色/误差棒/矢量字号规范**与五维泛化披露 | [开发前左移自检表](skills/experiment-redline-audit/references/builder_preflight_checklist.md) · [统计汇报与科研绘图指南](skills/experiment-redline-audit/references/figure_and_reporting_stats.md) · [对抗反例单测模板](skills/experiment-redline-audit/examples/test_redlines_template.py) |
+| **`03` 算力** | [**Colab 显卡运维与指纹预计算**](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、G4/A100/H100 分流、`>=80%` 利用率调优、`*/25` 保活与指纹预计算 | 异常卡双格式记录与 24 小时防回收迁移规程 |
+| **`04` 协作** | [**三会话闭环科研编排**](skills/multi-session-research-ops/SKILL.md) | 三会话闭环创建、`GO_*`/`HOLD`/`STOP & FIX` 门禁、两轮熔断《分歧对照单》与省 Token 分级流 | [跨会话交接短模板](skills/multi-session-research-ops/references/handoff_templates.md) · [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) |
+| **`05` 写作与成图** | [**正式论文写作与排版润色**](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排、结果章节瘦身与**图表文字一致性收口** | [章节写法与去 AI 味手册](skills/paper-writing-and-polishing/references/section_and_tone.md) · [投稿声明与排版清单](skills/paper-writing-and-polishing/references/submission_and_layout.md) |
+| **`06` 返修** | [**投稿前模拟审稿与互盲返修**](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | [模拟审稿与返修手册](skills/mock-review-and-rebuttal/references/review_and_rebuttal_playbook.md) · [回复信与标红版模板](skills/mock-review-and-rebuttal/templates) |
 
 ---
 
@@ -106,13 +108,13 @@ flowchart LR
 
 全部基于 Python 标准库编写，无需 `pip install` 第三方科研包，均支持 `--json` 严格有限输出（`allow_nan=False`）：
 
-| 脚本 | 核心能力 | 常用自检方向 |
+| 脚本名称 | 核心检查能力 | 适用场景 |
 | :--- | :--- | :--- |
-| **`audit_paper_card.py`** | 精读卡页码/结构定位分级（`page-grounded` / `structure-grounded` / `source-limited`）与漏图漏表检查 | 开题精读质量 |
-| **`audit_dataset.py`** | 样本重复 ID、跨切分泄露、平行对齐与 `.research/holdout_access.jsonl` 盲测零污染校验 | 数据隔离与封存 |
-| **`audit_stats.py`** | McNemar 精确检验、`power`（Connor 1987）、`null-check`（Rademacher + Clopper-Pearson）与按 `item_id` 聚类 Bootstrap | 显著性与缺臂拦截 |
-| **`audit_paper.py`** | `tex-sync`（JSON → `.tex` 宏防漂移）、`bib-check`（+ DOI 核验）、**`svg-check` / `svg-layout-check` / `pdf-text-check` / `fig-lint`**、`consistency-sweep`、`claim-hygiene` | **可视化成图质量**与图文一致 |
-| **`audit_rebuttal.py`** | 返修 `\RevisedExcerpt` / `\revtext` 与正稿逐字等价性、逐条数量对齐及标红版一致性校验 | 投稿返修打包 |
+| [**精读卡定位检查** (`audit_paper_card.py`)](skills/research-novelty-and-framing-audit/scripts/audit_paper_card.py) | 精读卡页码/结构定位分级与漏图漏表机审 | 开题精读质量 |
+| [**数据集与盲测隔离审计** (`audit_dataset.py`)](skills/experiment-redline-audit/scripts/audit_dataset.py) | 样本重复 ID、跨切分泄露、平行对齐与 `.research/holdout_access.jsonl` 盲测零污染校验 | 数据隔离与封存 |
+| [**统计功效与置信度审计** (`audit_stats.py`)](skills/experiment-redline-audit/scripts/audit_stats.py) | McNemar 精确检验、`power`（Connor 1987）、`null-check`（Rademacher + Clopper-Pearson）与按 `item_id` 聚类 Bootstrap | 显著性与缺臂拦截 |
+| [**论文、图表与一致性审计** (`audit_paper.py`)](skills/experiment-redline-audit/scripts/audit_paper.py) | `tex-sync`（JSON → `.tex` 宏防漂移）、`bib-check`（+ DOI 核验）、**`svg-check` / `svg-layout-check` / `pdf-text-check` / `fig-lint`**、`consistency-sweep`、`claim-hygiene` | **可视化成图质量**与图文一致 |
+| [**返修一致性与防编造审计** (`audit_rebuttal.py`)](skills/mock-review-and-rebuttal/scripts/audit_rebuttal.py) | 返修 `\RevisedExcerpt` / `\revtext` 与正稿逐字等价性、逐条数量对齐及标红版一致性校验 | 投稿返修打包 |
 
 <details>
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>

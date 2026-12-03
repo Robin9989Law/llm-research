@@ -212,18 +212,30 @@ Actions allowed while on HOLD:
   `<outputs_dir>/archive_<reason>/` — never overwrite or `--resume` over them.
 ```
 
-### State 2: `0-GPU Pre-Sync` (Idle Prep While on `HOLD`)
+### State 2: `0-GPU Pre-Sync & Safe Review-Window GPU Prep` (While Pending Branch Is on `HOLD`)
 
 ```text
-[STATE: 0-GPU PRE-SYNC | GPU COMPUTE STILL ON HOLD]
-Pinned Target: `<commit_sha>` (reviewer audit in progress; do NOT run GPU evals yet)
-Delegate via `invoke_subagent` (run only 0-GPU prep steps):
+[STATE: 0-GPU PRE-SYNC & SAFE REVIEW-WINDOW GPU PREP | PENDING BRANCH ON HOLD]
+Pinned Target: `<commit_sha>` (reviewer audit in progress; do NOT run pending-branch Smoke/Full evals yet)
+Delegate via `invoke_subagent`:
 1. Archive any prior tainted outputs to `<outputs_dir>/archive_<reason>/`.
 2. Sync remote code cleanly to `<commit_sha>`:
    - If remote workspace has `.git`: `git fetch origin && git checkout <branch> && git pull --ff-only` -> confirm `HEAD == <commit_sha>`.
    - If remote Colab workspace has no `.git` (e.g. `/content/<repo>`): upload/extract `git archive <commit_sha>` and verify 100% file parity (0 mismatches) against local `<commit_sha>`.
 3. Run `<python_or_venv> -m pytest -q` and `--dry-run-scan-only --seed <smoke_seed>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`.
-4. Confirm VRAM / cached model weights ready and report readiness while staying on HOLD.
+4. Optional `Safe GPU-Prep` (评审等待期防显卡空转 — run ONLY if a GPU is already provisioned, keeping output dirs clean and isolated from `<commit_sha>`):
+   - Allowed safe GPU tasks:
+     (a) Model & tokenizer cache warmup (download weights/tokenizers into local cache);
+     (b) Real VRAM / KV-cache / chat-template / throughput hardware probe on synthetic or public dummy inputs (verify peak `<= 0.88 * VRAM` and OOM batch-halving fallback);
+     (c) Already-`GO`-locked, frozen decoupled upstream baseline or mapper fit (`<frozen_baseline_cmd_or_none>`, sharing zero code/input/output-dir dependency with the pending branch).
+   - Hard prohibitions:
+     - NEVER run the pending/unapproved branch's Smoke or Full Eval;
+     - NEVER touch Holdout splits (avoid `HOLDOUT_CONTAMINATION`);
+     - NEVER `--resume` over `STOP & FIX` tainted directories; keep prep outputs in `<isolated_prep_out_dir>`.
+   - Priority preemption / card release:
+     - Immediately finish/pause the current atomic batch and switch to `P0` Smoke/Full as soon as `GO_SMOKE` / `GO_FULL` arrives.
+     - If no safe prep exists during a long wait, stop temporary fallback cards (e.g. `40GB` A100) to avoid wasting CU.
+5. Report pre-sync parity + any completed `Safe GPU-Prep` telemetry while keeping the pending branch on HOLD.
 ```
 
 ### State 3: `Smoke-Gate Launch` (Post-Reviewer `commit SHA` Sign-off)

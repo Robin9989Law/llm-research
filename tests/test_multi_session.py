@@ -14,6 +14,7 @@ HANDOFF_PATH = (
     / "references"
     / "handoff_templates.md"
 )
+COLAB_SKILL_PATH = REPO_ROOT / "skills" / "colab-gpu-experiment-ops" / "SKILL.md"
 
 
 def _extract_section(text: str, heading_prefix: str) -> str:
@@ -162,3 +163,50 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
         "undisclosed truncation or limitations",
     ):
         assert redline in skill_text
+
+
+def test_safe_review_window_gpu_prep_rules():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    sec_2 = _extract_section(skill_text, "2.")
+    sec_4 = _extract_section(skill_text, "4.")
+
+    # multi-session-research-ops/SKILL.md (Section 2 Stage 2 & Section 4)
+    for sec in (sec_2, sec_4):
+        assert "Safe Review-Window GPU Prep" in sec
+        assert "评审等待期防显卡空转" in sec
+        assert "GO_SMOKE" in sec and "GO_FULL" in sec
+        assert "40GB" in sec and "A100" in sec
+
+    for marker in (
+        "0.88 * VRAM",
+        "HOLDOUT_CONTAMINATION",
+        "STOP & FIX",
+        "GO`-locked",
+        "cache",
+        "KV-cache",
+    ):
+        assert marker in sec_2
+
+    # handoff_templates.md (State 2 under (c))
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+    sec_c = _extract_section(handoff_text, "(c)")
+    assert "```bash" not in sec_c
+    assert "```python" not in sec_c
+    assert "0-GPU Pre-Sync & Safe Review-Window GPU Prep" in sec_c
+    assert "Safe GPU-Prep" in sec_c
+    assert "评审等待期防显卡空转" in sec_c
+    assert "0.88 * VRAM" in sec_c
+    assert "HOLDOUT_CONTAMINATION" in sec_c
+    assert "STOP & FIX" in sec_c
+    assert "GO`-locked" in sec_c
+    assert "40GB" in sec_c and "A100" in sec_c
+
+    # colab-gpu-experiment-ops/SKILL.md
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    assert "Avoid GPU Idle During Review Waits" in colab_text
+    assert "评审等待期防空转" in colab_text
+    assert "0.88 * VRAM" in colab_text
+    assert "Holdout" in colab_text
+    assert "already-frozen" in colab_text and "GO`-locked" in colab_text
+    assert "GO_SMOKE" in colab_text and "GO_FULL" in colab_text
+    assert "40GB" in colab_text and "A100" in colab_text

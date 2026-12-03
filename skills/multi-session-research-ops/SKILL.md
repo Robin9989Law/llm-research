@@ -85,8 +85,17 @@ Every Reviewer sign-off (`GO_PLAN`, `GO_SMOKE`, `GO_FULL`, `GO_CLOSEOUT`, or `CO
    - Verify **all** local `0-compute` checks pass after the final edit (`pytest`, `--dry-run-scan-only --seed <smoke_seed>`, `--cpu-mock-smoke`).
    - Commit & push clean tree to `origin/main`, record short `commit SHA` + `eval_manifest.set_sha256` + `content_manifest.set_sha256`.
    - Submit `commit SHA`, `file:line` audit map, and exact check outputs to Reviewer (`send_message`).
-3. **Stage 2 — Pre-GPU Idle Prep (`HOLD`) & Written Smoke Gate (`GO_SMOKE`)**:
-   - While awaiting Reviewer sign-off, GPU Executor remains on **`HOLD`** for GPU compute. Optionally dispatch **`0-GPU Pre-Sync`** (sync pinned `commit SHA` via `git pull --ff-only` or `git archive` + file-parity check on `.git`-free Colab runtimes, archive old artifacts, run remote `pytest` & `--dry-run-scan-only` manifest check, confirm VRAM/model cache) so execution starts immediately on sign-off.
+3. **Stage 2 — Pre-Sync, Safe Review-Window GPU Prep (`HOLD` on Pending Branch) & Written Smoke Gate (`GO_SMOKE`)**:
+   - While awaiting Reviewer sign-off, the pending branch's Smoke/Full Eval remains on **`HOLD`**. First run **`0-GPU Pre-Sync`** (sync pinned `commit SHA` via `git pull --ff-only` or `git archive` + file-parity check on `.git`-free Colab runtimes, archive old artifacts, run remote `pytest` & `--dry-run-scan-only` manifest check).
+   - **Safe Review-Window GPU Prep (`评审等待期防显卡空转`)**: If a GPU is already provisioned, do **not** leave it passively idle while waiting for review. Instead, run only safe prep tasks that are strictly isolated from the pending code and Holdout sets:
+     1. **Cache Warmup**: Download/warm required model weights and tokenizers into local cache;
+     2. **Hardware Probes**: Run real VRAM / KV-cache / chat-template / throughput probes on synthetic or public dummy inputs (e.g., verifying peak memory `<= 0.88 * VRAM` and OOM-halving batch fallback, never touching Holdout splits);
+     3. **Already-Approved Frozen Work**: Run **already-approved, frozen** independent upstream assets or decoupled baselines whose code and inputs are already `GO`-locked and share no code dependency or output directory with the branch under review.
+   - **Hard Redlines During Review Wait**:
+     - **NEVER** run the pending/unapproved branch's Smoke or Full Eval;
+     - **NEVER** touch Holdout splits (avoiding `HOLDOUT_CONTAMINATION`);
+     - **NEVER** `--resume` over `STOP & FIX` tainted directories.
+   - **Priority Preemption & Fallback Release**: Once Reviewer issues `GO_SMOKE` / `GO_FULL`, pause or finish the current atomic prep batch cleanly and immediately switch the GPU to the `P0` approved mainline experiment. If no safe prep work exists and the review wait is long, follow `@skill:colab-gpu-experiment-ops` to stop/drop temporary fallback cards (e.g., `40GB` A100) rather than burning Compute Units (`CU`) idly.
    - If Reviewer issues `STOP & FIX` after a `0-GPU Pre-Sync`, treat that pre-synced `commit SHA` as superseded and require a fresh `0-GPU Pre-Sync` on the new fixed SHA before unlocking Smoke.
    - Only **after** Reviewer issues written `GO_SMOKE` (with all 4 substantive answers) on the exact `commit SHA`, dispatch `--smoke-n` (small sample, dedicated smoke seed) to GPU Executor.
 4. **Stage 3 — Smoke Audit Gate -> Full-Scale Launch (`GO_FULL`)**:
@@ -141,12 +150,12 @@ All newly spotted pure style/documentation **P2** items and non-regression pre-e
 
 ## 4. Compute-Priority Scheduling, Parallel Subagent Dispatch & Waiting-Mode Deferral
 
-When a remote GPU node is provisioned and sitting idle on `HOLD`, ask Reviewer to **prioritize the blocking `commit SHA` code/smoke gate sign-off** ahead of parallel non-blocking post-hoc audit reports, preventing paid compute idle waste without ever bypassing a correctness gate. While Coordinator is actively executing or unblocking a compute gate, Reviewer operates in **waiting mode**: archive completed non-blocking documentation/closeout reports locally in `reviews/` first and withhold sending them until the blocking GPU gate clears (avoiding interrupting Coordinator's active context).
+When a remote GPU node is provisioned and awaiting review on the pending branch (`HOLD` on the unapproved branch), **do not leave the GPU passively idle**: dispatch **Safe Review-Window GPU Prep (`评审等待期防显卡空转`)** from Stage 2 (model/tokenizer cache warmup, dummy-input VRAM/KV-cache/throughput hardware probes, or already-`GO`-locked decoupled upstream assets/baselines with isolated output dirs and zero Holdout access) while asking Reviewer to **prioritize the blocking `commit SHA` code/smoke gate sign-off** ahead of parallel non-blocking post-hoc audit reports. Once Reviewer issues `GO_SMOKE` / `GO_FULL`, preempt prep cleanly after the current atomic batch and immediately switch the GPU to the `P0` approved mainline experiment; if no safe prep work exists during a long wait, drop temporary fallback cards (e.g., `40GB` A100) per `@skill:colab-gpu-experiment-ops` to stop wasting Compute Units (`CU`). While Coordinator is actively executing or unblocking a compute gate, Reviewer operates in **waiting mode**: archive completed non-blocking documentation/closeout reports locally in `reviews/` first and withhold sending them until the blocking GPU gate clears (avoiding interrupting Coordinator's active context).
 
 ### Priority-Ordered Parallel Subagent Dispatch
 
 - **Parallel Dispatch on Independent Tasks**: When the Main Coordinator (默认执行会话) or Remote GPU Executor receives multiple independent tasks simultaneously, dispatch multiple `invoke_subagent` calls **in parallel** rather than serializing them—provided write targets are disjoint (or use `Workspace: "share"` / `"branch"` to avoid concurrent edits to the same file).
 - **Explicit Priority Ranking (Execution / Compute / Submission)**:
-  1. **P0 (Blocking Compute / Gate Fixes)**: Fixing `STOP & FIX` bugs, running Smoke/Full runs, or submitting blocking `commit SHA` audits to unblock provisioned GPUs.
-  2. **P1 (Pre-Sync / Parallel Experiment Prep)**: `0-GPU Pre-Sync`, environment prep, and independent experiment branches.
+  1. **P0 (Blocking Compute / Gate Fixes)**: Fixing `STOP & FIX` bugs, running Smoke/Full runs (preempting any Safe Review-Window GPU Prep cleanly on `GO_SMOKE` / `GO_FULL`), or submitting blocking `commit SHA` audits to unblock provisioned GPUs.
+  2. **P1 (Pre-Sync / Safe Review-Window GPU Prep)**: `0-GPU Pre-Sync`, Safe Review-Window GPU Prep (`评审等待期防显卡空转`: cache warmup, dummy hardware VRAM/KV-cache probes, and already-`GO`-locked independent upstream/baseline runs), environment prep, and independent experiment branches.
   3. **P2 (Non-Blocking Housekeeping)**: Documentation polish, UI/tooling tasks, or historical audits (do not delay P0 dispatch or interrupt active P0 gates).

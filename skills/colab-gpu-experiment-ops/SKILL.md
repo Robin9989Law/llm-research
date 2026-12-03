@@ -92,6 +92,13 @@ Operate two Colab accounts cleanly without clobbering session state:
    - **Never mix hardware latencies in one summary**: When running accuracy
      completions on `G4`, pass `--skip-ttft` (or equivalent latency-skip flag) so pure `A100-SXM4-80GB` TTFT
      benchmarks are never overwritten or contaminated.
+4. **Avoid GPU Idle During Review Waits (`评审等待期防空转`)**:
+   - Align with `@skill:multi-session-research-ops` when a GPU is already provisioned and a pending code branch is awaiting Reviewer sign-off (`HOLD` on the pending branch): do **not** let the GPU sit passively idle.
+   - **Allowed safe prep** (strictly isolated from pending code, tainted `STOP & FIX` dirs, and Holdout splits):
+     1. Warm model weights and tokenizers into local cache;
+     2. Run real VRAM / KV-cache / chat-template / throughput probes on synthetic/public dummy inputs (verifying `<= 0.88 * VRAM` and OOM batch-halving fallback);
+     3. Run **already-frozen, `GO`-locked** decoupled baselines or upstream assets with separate output directories.
+   - **Preemption & Fallback Release**: Never touch Holdout splits or unapproved branch evals during review wait; once `GO_SMOKE` / `GO_FULL` lands, finish/pause the current atomic batch cleanly and immediately switch to the `P0` mainline run. If no safe prep exists during a long wait, stop temporary fallback cards (e.g., `40GB` A100) to avoid burning CU.
 
 ## 4. Keep-Alive, 24h Pre-Reclaim Backup & Session Handoff
 

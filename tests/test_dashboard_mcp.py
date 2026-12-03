@@ -1380,3 +1380,245 @@ def test_frontend_backend_contract_parity(tmp_path: Path):
         proc.wait(timeout=5)
 
 
+def test_v12_03b_holdout_check_and_relative_tex_parent_collision(tmp_path: Path):
+    """RED->GREEN for V12-03b (holdout check_holdout contamination & clean dev+holdout) and relative \\input parent collision."""
+    # Case A: Contaminated holdout split (same SHA recorded with explore + confirm on split="holdout")
+    proj_a = tmp_path / "ws_contaminated"
+    proj_a.mkdir()
+    (proj_a / ".research").mkdir()
+    (proj_a / ".research" / "holdout_access.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "dataset_sha256": "c" * 64,
+                        "split": "holdout",
+                        "run_kind": "explore",
+                        "timestamp": "2026-12-03T10:00:00+00:00",
+                        "note": "accidental explore on holdout",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "dataset_sha256": "c" * 64,
+                        "split": "holdout",
+                        "run_kind": "confirm",
+                        "timestamp": "2026-12-03T10:05:00+00:00",
+                        "note": "confirm on same holdout",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Case B: Clean dev explore (d*64) + clean holdout confirm (e*64)
+    proj_b = tmp_path / "ws_clean_dev_and_holdout"
+    proj_b.mkdir()
+    (proj_b / ".research").mkdir()
+    (proj_b / ".research" / "holdout_access.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "dataset_sha256": "d" * 64,
+                        "split": "dev",
+                        "run_kind": "explore",
+                        "timestamp": "2026-12-03T10:00:00+00:00",
+                        "note": "clean dev explore",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "dataset_sha256": "e" * 64,
+                        "split": "holdout",
+                        "run_kind": "confirm",
+                        "timestamp": "2026-12-03T10:05:00+00:00",
+                        "note": "clean holdout confirm",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Case B2: Dev explore-only ledger (must fall back to 0*64, never false-positive)
+    proj_dev_only = tmp_path / "ws_dev_explore_only"
+    proj_dev_only.mkdir()
+    (proj_dev_only / ".research").mkdir()
+    (proj_dev_only / ".research" / "holdout_access.jsonl").write_text(
+        json.dumps(
+            {
+                "dataset_sha256": "d" * 64,
+                "split": "dev",
+                "run_kind": "explore",
+                "timestamp": "2026-12-03T10:00:00+00:00",
+                "note": "dev only explore",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Non-Blocking Note: sub/child.tex calling \input{../shared.tex} when parent of root_resolved ALSO has shared.tex
+    (tmp_path / "shared.tex").write_text("% OUTSIDE WORKSPACE FILE\n", encoding="utf-8")
+    (tmp_path / "only_outside.tex").write_text("% OUTSIDE ONLY\n", encoding="utf-8")
+    proj_tex = tmp_path / "ws_tex_collision"
+    proj_tex.mkdir()
+    (proj_tex / "shared.tex").write_text("\\section{Shared}\nAccuracy is 88.5\\%.\n", encoding="utf-8")
+    (proj_tex / "sub").mkdir()
+    (proj_tex / "sub" / "child.tex").write_text("\\input{../shared.tex}\nAccuracy is 88.5\\%.\n", encoding="utf-8")
+    (proj_tex / "sub" / "bad_child.tex").write_text("\\input{../only_outside.tex}\n", encoding="utf-8")
+
+    fallback_html = tmp_path / "v12_03b_stub.html"
+    fallback_html.write_text("<html></html>", encoding="utf-8")
+    proc = _start_server(tmp_path, html_path=fallback_html)
+    try:
+        _rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        _send_raw(proc, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+        # Case A: Contaminated holdout split -> RC=1, HOLDOUT_CONTAMINATION
+        res_a = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj_a),
+                        "auditor": "audit_dataset",
+                        "target_args": {"check_holdout": True},
+                    },
+                },
+            },
+        )
+        assert res_a["result"].get("isError") is not True
+        sc_a = res_a["result"]["structuredContent"]
+        assert sc_a["ok"] is True
+        assert sc_a["returncode"] == 1
+        assert sc_a["report"]["holdout"]["status"] == "HOLDOUT_CONTAMINATION"
+        assert sc_a["report"]["holdout"]["dataset_sha256"] == "c" * 64
+
+        snap_a = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {"name": "open_research_dashboard", "arguments": {"project_root": str(proj_a), "tab": "overview"}},
+            },
+        )
+        assert snap_a["result"].get("isError") is not True
+        assert snap_a["result"]["structuredContent"]["cards"]["audits"]["holdout_status"] == "HOLDOUT_CONTAMINATION"
+
+        # Case B: Clean dev explore (d*64) + holdout confirm (e*64) -> RC=0, CLEAN
+        res_b = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj_b),
+                        "auditor": "audit_dataset",
+                        "target_args": {"check_holdout": True},
+                    },
+                },
+            },
+        )
+        assert res_b["result"].get("isError") is not True
+        sc_b = res_b["result"]["structuredContent"]
+        assert sc_b["ok"] is True
+        assert sc_b["returncode"] == 0
+        assert sc_b["report"]["holdout"]["status"] == "CLEAN"
+        assert sc_b["report"]["holdout"]["dataset_sha256"] == "e" * 64
+
+        snap_b = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 31,
+                "method": "tools/call",
+                "params": {"name": "open_research_dashboard", "arguments": {"project_root": str(proj_b), "tab": "overview"}},
+            },
+        )
+        assert snap_b["result"].get("isError") is not True
+        assert snap_b["result"]["structuredContent"]["cards"]["audits"]["holdout_status"] == "CLEAN"
+
+        # Case B2: Dev explore-only ledger -> RC=0, CLEAN (fallback 0*64)
+        res_b2 = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj_dev_only),
+                        "auditor": "audit_dataset",
+                        "target_args": {"check_holdout": True},
+                    },
+                },
+            },
+        )
+        assert res_b2["result"].get("isError") is not True
+        sc_b2 = res_b2["result"]["structuredContent"]
+        assert sc_b2["ok"] is True
+        assert sc_b2["returncode"] == 0
+        assert sc_b2["report"]["holdout"]["status"] == "CLEAN"
+        assert sc_b2["report"]["holdout"]["dataset_sha256"] == "0" * 64
+
+        # Non-Blocking Note: sub/child.tex \input{../shared.tex} succeeds even though tmp_path/shared.tex exists
+        res_tex_ok = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj_tex),
+                        "auditor": "audit_paper",
+                        "subcommand": "consistency-sweep",
+                        "target_args": {"files": ["sub/child.tex"]},
+                    },
+                },
+            },
+        )
+        assert res_tex_ok["result"].get("isError") is not True
+        assert res_tex_ok["result"]["structuredContent"]["ok"] is True
+
+        # Security guard still rejects sub/bad_child.tex \input{../only_outside.tex}
+        res_tex_bad = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj_tex),
+                        "auditor": "audit_paper",
+                        "subcommand": "consistency-sweep",
+                        "target_args": {"files": ["sub/bad_child.tex"]},
+                    },
+                },
+            },
+        )
+        assert res_tex_bad["result"].get("isError") is True
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+        proc.wait(timeout=5)
+
+
+

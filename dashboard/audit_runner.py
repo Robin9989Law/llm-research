@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from .collector import (
-    HOLDOUT_NAME_RE,
+    CONFIRMATORY_RUN_KINDS,
+    EXPLORE_RUN_KINDS,
     MAX_FILE_BYTES,
     ProjectRootError,
     _assert_no_symlinks_under,
@@ -59,6 +60,8 @@ MAX_STAT_SAMPLES = 20000
 AUDIT_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_AUDITS)
 
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_EXPLORE_KINDS = EXPLORE_RUN_KINDS | frozenset({"exploration", "debug"})
+_CONFIRM_KINDS = CONFIRMATORY_RUN_KINDS | frozenset({"confirmatory", "final", "eval"})
 LATEX_COMMENT_RE = re.compile(r"(?<!\\)((?:\\\\)*)%.*$", flags=re.MULTILINE)
 LATEX_INPUT_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:input|include)\s*\{([^{}]+)\}")
 
@@ -255,6 +258,7 @@ def scan_tex_includes_within_root(
         for base in search_bases:
             cand_raw = t_path if base is None else base / t_path
             cands = [cand_raw] if cand_raw.suffix == ".tex" else [cand_raw.with_name(cand_raw.name + ".tex"), cand_raw]
+            matched_existing_in_base = False
             for c in cands:
                 # Check containment BEFORE checking existence so ../../etc/passwd is always caught
                 try:
@@ -273,15 +277,19 @@ def scan_tex_includes_within_root(
                             f"安全红线拦截：LaTeX \\input/\\include 禁止引用 Holdout/盲测路径 ({rel_cand})"
                         )
                     in_root_candidates.append(c_abs)
+                    if c_abs.is_file():
+                        matched_existing_in_base = True
                 else:
                     if c_abs.is_symlink() or c_abs.exists() or c_res.exists():
                         raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
+            if matched_existing_in_base:
+                break
 
         if not in_root_candidates:
             raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
 
         for c_abs in in_root_candidates:
-            if c_abs.exists():
+            if c_abs.is_file():
                 try:
                     c_checked = ensure_within_root(c_abs, root_resolved, allow_missing=False)
                 except ProjectRootError as exc:
@@ -304,12 +312,12 @@ def _normalize_key(k: str) -> str:
 
 
 def _pick_default_check_holdout_sha256(ledger_path: Path) -> str:
-    """Read .research/holdout_access.jsonl and pick the last safe non-holdout SHA-256, else '0'*64."""
+    """Read .research/holdout_access.jsonl and pick contaminated SHA-256 first, else confirm-only SHA-256, else '0'*64."""
     fallback = "0" * 64
     text = _read_text_bounded(ledger_path)
     if not text:
         return fallback
-    picked: str | None = None
+    by_sha_kinds: dict[str, set[str]] = {}
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -323,11 +331,27 @@ def _pick_default_check_holdout_sha256(ledger_path: Path) -> str:
         sha = row.get("dataset_sha256")
         if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha.strip()):
             continue
-        split = str(row.get("split") or "").strip()
-        if split and HOLDOUT_NAME_RE.search(split):
-            continue
-        picked = sha.strip().lower()
-    return picked or fallback
+        sha_low = sha.strip().lower()
+        kinds = by_sha_kinds.setdefault(sha_low, set())
+        raw_rk = row.get("run_kind")
+        rk = raw_rk.strip().lower() if isinstance(raw_rk, str) else ""
+        if not rk:
+            raw_st = row.get("status")
+            rk = raw_st.strip().lower() if isinstance(raw_st, str) else ""
+        if rk:
+            kinds.add(rk)
+
+    # Priority 1: Catch real contamination (both explore-like and confirm-like entries on any split, including holdout)
+    for sha_low, kinds in by_sha_kinds.items():
+        if (kinds & _EXPLORE_KINDS) and (kinds & _CONFIRM_KINDS):
+            return sha_low
+
+    # Priority 2: Prefer a SHA-256 with ONLY confirm-like entries (zero explore-like entries), else '0'*64
+    confirm_only: str | None = None
+    for sha_low, kinds in by_sha_kinds.items():
+        if (kinds & _CONFIRM_KINDS) and not (kinds & _EXPLORE_KINDS):
+            confirm_only = sha_low
+    return confirm_only or fallback
 
 
 def _build_audit_dataset_argv(

@@ -1,0 +1,22 @@
+{
+  "name": "llm-research",
+  "displayName": "LLM-research",
+  "version": "0.9.0",
+  "logo": "assets/logo.png",
+  "description": "End-to-end LLM research discipline toolkit: literature novelty & framing audits, pre-compute experiment redline audits, multi-account Colab/GPU execution ops, and multi-session closed-loop research orchestration.",
+  "repository": "https://github.com/Robin9989Law/llm-research",
+  "keywords": [
+    "research",
+    "ml",
+    "llm",
+    "novelty",
+    "audit",
+    "experiments",
+    "rigor"
+  ],
+  "suggestedPrompts": [
+    "Before recommending any research direction, run adversarial literature search and primary-text reading on each candidate first",
+    "Start a new research project: set up my Notion research databases and run a novelty & framing audit",
+    "Run an adversarial redline audit on my experiment pipeline before launching GPUs"
+  ]
+}

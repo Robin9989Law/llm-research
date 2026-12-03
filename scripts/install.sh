@@ -12,10 +12,12 @@ RULE_DST="${RULES_DST_DIR}/epistemic-discipline.md"
 mkdir -p "${PLUGIN_DST}" "${RULES_DST_DIR}"
 
 if [ "${REPO_ROOT}" != "${PLUGIN_DST}" ]; then
-  rsync -a --delete \
+  rsync -a --delete --delete-excluded \
     --exclude='.git' \
     --exclude='.gitignore' \
     --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    --exclude='.pytest_cache' \
     --exclude='.DS_Store' \
     "${REPO_ROOT}/" "${PLUGIN_DST}/"
   echo "Installed plugin to ${PLUGIN_DST}"

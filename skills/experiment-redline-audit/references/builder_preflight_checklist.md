@@ -2,7 +2,7 @@
 
 Execute this general 6-point preflight **before** handing any ML/LLM experiment
 branch to an independent reviewer. Catching deterministic defects early avoids
-multi-round `BLOCK` rework while keeping independent review as the final launch gate.
+multi-round `STOP & FIX` rework while keeping independent review as the final launch gate.
 
 ## 1. Rendered-Prompt Zero-Leak & Schema Example Validity
 - Scan **100%** of rendered prompts across every condition/split to verify **zero**
@@ -11,8 +11,9 @@ multi-round `BLOCK` rework while keeping independent review as the final launch 
 - Parse **100%** of embedded structured-output examples (JSON/YAML/code blocks)
   with strict parsers (`json.loads` and schema/simplex validators) so malformed
   examples never induce artificial formatting failures.
-- Keep deterministic format placeholders schematic (e.g., `<integer>` or `<float>`)
-  rather than concrete numbers that anchor model guesses.
+- Keep deterministic format placeholders schematic (e.g., `"<integer>"` or
+  `"<float>"` as valid JSON strings inside ```` ```json ```` fences) rather than
+  concrete numbers that anchor model guesses or bare unquoted tokens that fail `json.loads`.
 
 ## 2. Generator Non-Degeneracy, Dual-Oracle Parity & Chance-Null FP Cap
 - For parameterized or synthetic suites, cross-verify ground-truth labels or

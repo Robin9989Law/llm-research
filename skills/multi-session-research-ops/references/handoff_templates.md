@@ -20,60 +20,115 @@ outside the sandbox.
 ### Step 1–2: Check Existing Peers & Optional Main-Window Tagging
 
 ```bash
-PROJECT_FIELD=""
-[ -n "${ANTIGRAVITY_PROJECT_ID:-}" ] && PROJECT_FIELD="\"projectId\": \"$ANTIGRAVITY_PROJECT_ID\", "
-
 # 1. Check existing conversations in this project to avoid duplicating peers
-curl -sS -X POST \
+python3 -c '
+import json, os
+payload = {"pageSize": 20, "includeArchived": False}
+pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
+if pid:
+    payload["projectId"] = pid
+print(json.dumps(payload, ensure_ascii=False))
+' | curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/ListConversations" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  -d "{${PROJECT_FIELD}\"pageSize\": 20, \"includeArchived\": false}"
+  --data-binary @-
 
 # 2. Optional: label current main window as Coordinator Hub
-curl -sS -X POST \
+PROJECT_NAME="<project_name>" python3 -c '
+import json, os
+payload = {
+    "conversationId": os.environ["ANTIGRAVITY_CONVERSATION_ID"],
+    "annotations": {
+        "title": os.environ["PROJECT_NAME"] + " | Coordinator Hub",
+        "tags": ["research-coordinator"],
+    },
+}
+print(json.dumps(payload, ensure_ascii=False))
+' | curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/UpdateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  -d '{
-    "conversationId": "'"$ANTIGRAVITY_CONVERSATION_ID"'",
-    "annotations": {"title": "<project_name> | Coordinator Hub", "tags": ["research-coordinator"]}
-  }'
+  --data-binary @-
 ```
 
 ### Step 3a: Spawn `评审会话 (Blind Reviewer)`
 
 ```bash
-curl -sS -X POST \
+PROJECT_NAME="<project_name>" python3 -c '
+import json, os
+name = os.environ["PROJECT_NAME"]
+coord_id = os.environ["ANTIGRAVITY_CONVERSATION_ID"]
+payload = {
+    "title": name + " | 评审会话 (Blind Reviewer)",
+    "model": "gemini-4-neon-high",
+    "tags": ["research-reviewer"],
+    "prompt": [{
+        "text": (
+            f"You are the Independent Blind Reviewer (评审会话) for {name}. "
+            f"Coordinator conversation ID: {coord_id}. "
+            "Enforce @skill:experiment-redline-audit and LLM-research rules: "
+            "delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, "
+            "file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written "
+            f"GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to {coord_id}. "
+            "In waiting mode while Coordinator executes GPU gates, archive non-blocking doc "
+            "closeout reports locally and withhold sending until blocking gates clear. "
+            "Never edit implementation code directly. Acknowledge readiness to Coordinator now."
+        )
+    }],
+}
+pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
+if pid:
+    payload["projectId"] = pid
+print(json.dumps(payload, ensure_ascii=False))
+' | curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  -d "{
-    ${PROJECT_FIELD}\"title\": \"<project_name> | 评审会话 (Blind Reviewer)\",
-    \"model\": \"gemini-4-neon-high\",
-    \"tags\": [\"research-reviewer\"],
-    \"prompt\": [{\"text\": \"You are the Independent Blind Reviewer (评审会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Enforce @skill:experiment-redline-audit and LLM-research rules: delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to ${ANTIGRAVITY_CONVERSATION_ID}. In waiting mode while Coordinator executes GPU gates, archive non-blocking doc closeout reports locally and withhold sending until blocking gates clear. Never edit implementation code directly. Acknowledge readiness to Coordinator now.\"}]
-  }"
+  --data-binary @-
 # Save returned .conversation.id as <reviewer_session_id>
 ```
 
 ### Step 3b: Spawn `实验会话 (GPU Experiment Runner)`
 
 ```bash
-curl -sS -X POST \
+PROJECT_NAME="<project_name>" python3 -c '
+import json, os
+name = os.environ["PROJECT_NAME"]
+coord_id = os.environ["ANTIGRAVITY_CONVERSATION_ID"]
+payload = {
+    "title": name + " | 实验会话 (GPU Experiment Runner)",
+    "model": "gemini-4-hydrogen-high",
+    "tags": ["research-gpu-runner"],
+    "prompt": [{
+        "text": (
+            f"You are the Remote GPU Experiment Runner (实验会话) for {name}. "
+            f"Coordinator conversation ID: {coord_id}. "
+            "Keep your main context focused on GPU keep-alive crons, message routing, "
+            "and verified summaries, delegating concrete remote sync, 0-GPU pre-sync, "
+            "smoke/full runs, and result pulls/checks via invoke_subagent. Follow "
+            "@skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, pinned "
+            "commit SHA sync (git pull --ff-only or git archive parity sync), smoke-first "
+            "+ atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch "
+            "GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, "
+            "and never resume over STOP & FIX tainted artifacts. Acknowledge readiness "
+            f"(currently HOLD) to Coordinator via send_message to {coord_id}."
+        )
+    }],
+}
+pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
+if pid:
+    payload["projectId"] = pid
+print(json.dumps(payload, ensure_ascii=False))
+' | curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  -d "{
-    ${PROJECT_FIELD}\"title\": \"<project_name> | 实验会话 (GPU Experiment Runner)\",
-    \"model\": \"gemini-4-hydrogen-high\",
-    \"tags\": [\"research-gpu-runner\"],
-    \"prompt\": [{\"text\": \"You are the Remote GPU Experiment Runner (实验会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Keep your main context focused on GPU keep-alive crons, message routing, and verified summaries, delegating concrete remote sync, 0-GPU pre-sync, smoke/full runs, and result pulls/checks via invoke_subagent. Follow @skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, pinned commit SHA sync (git pull --ff-only or git archive parity sync), smoke-first + atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, and never resume over STOP & FIX tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via send_message to ${ANTIGRAVITY_CONVERSATION_ID}.\"}]
-  }"
+  --data-binary @-
 # Save returned .conversation.id as <gpu_session_id>
 ```
 

@@ -150,8 +150,7 @@ report concisely without hype or inflated venue promises:
    dimension mismatches, or compute bottlenecks).
 3. **Conditioned Venue Assessment** (explicitly distinguish upside vs. baseline
    vs. null outcomes; never promise top-tier acceptance before pilot data).
-4. **Explicit Verdict**: `PROCEED TO MICRO-PILOT`, `NARROW & REFRAME`, or
-   `PIVOT DOMAIN`, with the smallest falsifying next step.
+4. **Explicit Verdict**: `PROCEED TO MICRO-PILOT`, `NARROW & REFRAME`, `PIVOT DOMAIN`, or `DROP`, with the smallest falsifying next step (or verified kill rationale).
 5. **Notion Sync (if configured)**: Sync verified paper entries into
    `邻近文献原文精读台账` and append the numbered, timestamped
    (`YYYY-MM-DD HH:mm`) audit milestone to `研究工作日志与成果库`.

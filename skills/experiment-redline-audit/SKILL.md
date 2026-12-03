@@ -71,7 +71,8 @@ Inspect every experimental pipeline along these five axes and cite exact
      reference), exclude trivial/myopic endpoint degeneracies, and bound
      uniform-random or trivial-heuristic chance-null false positives.
    - Verify raw/sampled dataset ID uniqueness (no duplicate split ingestion) and
-     hard-fail alignment assertions across parallel translations (you can run
+     hard-fail alignment assertions across parallel translations (run
+     `python3 ./scripts/audit_dataset.py` from this skill directory or
      `python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_dataset.py`
      for a zero-dependency check of single-file duplicates, cross-split leakage,
      and parallel alignment).
@@ -203,7 +204,7 @@ Report findings concisely with zero hype or hedging:
    disjoint splits, re-grading, honest naming, claim scoping) before recommending
    any new GPU/compute runs.
 5. **Notion Sync (if configured)**: If the project has an active Notion research
-   notebook (see `research-novelty-and-framing-audit/references/notion_workspace_blueprint.md`),
+   notebook (see `../research-novelty-and-framing-audit/references/notion_workspace_blueprint.md`),
    append a numbered row with a `YYYY-MM-DD HH:mm` timestamp recording the
    verdict, P0/P1 findings summary, and exact verified command outputs to
    `研究工作日志与成果库` (and `实验与消融记录库` for Smoke/Pilot/Full runs).

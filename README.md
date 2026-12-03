@@ -15,7 +15,7 @@ End-to-end adversarial research audit and execution toolkit for ML/LLM projects,
     - `examples/test_redlines_template.py`: Reusable `GoldAccessTrap`, nested-`<think>` parser boundary cases, dual extreme-positive / paired-null gate checks, and prompt-example / zero-leak / `--resume` idempotency helpers.
   - `colab-gpu-experiment-ops`: Multi-account Google Colab GPU execution & experiment ops (MCP + `colab` CLI `--auth=adc --config` isolation, `COLAB_CLI_ASSIGN_RETRIES=0`, `G4/A100/H100` rotation, `>=80%` utilization tuning, `G4` FP64 vs `A100` TTFT hardware separation, `*/25` keep-alive daemon cron, 24h pre-reclaim evacuation, and cross-session handoff).
   - `multi-session-research-ops`: New-project 3-session bootstrap (`Coordinator` main window + spawned `Blind Reviewer` & `GPU Experiment Runner` peers via `@skill:conversations`), main-session coding-subagent delegation, `HOLD` & `STOP & FIX -> Archive -> Re-Audit` recovery, Smoke-before-Scale gating, and compute-priority scheduling.
-    - `references/handoff_templates.md`: Four ready-to-send handoff templates (Coding Subagent dispatch brief, Reviewer `commit SHA` submission, GPU Executor four-state messages, and compute-priority escalation).
+    - `references/handoff_templates.md`: Five ready-to-send handoff templates (3-session `ConversationService` bootstrap, Coding Subagent dispatch brief, Reviewer `commit SHA` submission, GPU Executor four-state messages, and compute-priority escalation).
 
 ## Separation with Global Rules & Installation
 

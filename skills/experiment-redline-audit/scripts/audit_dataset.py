@@ -34,9 +34,9 @@ def _id_suffix(item_id: str) -> str:
 
 
 def _extract_id(row: dict, id_field: str) -> str | None:
-    """Return non-empty string ID or None when missing, null, or blank."""
+    """Return non-empty string ID or None when missing, null, invalid type, or blank."""
     val = row.get(id_field)
-    if val is None:
+    if val is None or isinstance(val, (bool, dict, list)):
         return None
     s = str(val).strip()
     return s if s else None
@@ -45,7 +45,7 @@ def _extract_id(row: dict, id_field: str) -> str | None:
 def _load_jsonl(path: Path) -> tuple[list[dict], list[tuple[int, str]]]:
     rows: list[dict] = []
     errors: list[tuple[int, str]] = []
-    with path.open(encoding="utf-8") as f:
+    with path.open(encoding="utf-8-sig") as f:
         for lineno, line in enumerate(f, start=1):
             raw = line.strip()
             if not raw:
@@ -76,7 +76,11 @@ def audit_single(
     id_counts = Counter(ids)
     dup_ids = {k: v for k, v in id_counts.items() if v > 1}
 
-    texts = [_norm_text(str(r[text_field])) for r in rows if text_field in r and r[text_field] is not None]
+    texts = [
+        norm_t
+        for r in rows
+        if text_field in r and r[text_field] is not None and (norm_t := _norm_text(str(r[text_field])))
+    ]
     dup_texts = sum(v - 1 for v in Counter(texts).values() if v > 1)
 
     labels = Counter(str(r[label_field]) for r in rows if label_field in r and r[label_field] is not None)
@@ -86,6 +90,11 @@ def audit_single(
         max_label_dev = max(abs(c - uniform) / sum(labels.values()) for c in labels.values())
 
     warnings: list[str] = []
+    if len(labels) == 1:
+        only_label = next(iter(labels))
+        warnings.append(
+            f"single-class dataset: all {labels[only_label]} labeled rows have `{label_field}={only_label}`"
+        )
     if dup_texts > 0:
         warnings.append(f"{dup_texts} normalized duplicate `{text_field}` values within {path.name}")
     strata: dict[str, int] = {}
@@ -100,14 +109,18 @@ def audit_single(
                         f"sparse stratum `{stratum_field}={k}`: {c}/{len(rows)} ({frac:.1%} < {min_stratum_frac:.1%})"
                     )
 
-    hard_fail = bool(errors or missing_id or dup_ids)
+    empty_file = len(rows) == 0
+    hard_fail = bool(errors or missing_id or dup_ids or empty_file)
     return {
         "file": str(path),
         "n_rows": len(rows),
+        "empty_file": empty_file,
         "n_unique_ids": len(id_counts),
+        "n_duplicate_ids": len(dup_ids),
         "n_duplicate_id_rows": len(ids) - len(id_counts),
         "duplicate_ids_sample": sorted(dup_ids)[:10],
         "missing_id_rows": missing_id,
+        "n_malformed_json_lines": len(errors),
         "malformed_json_lines": errors[:10],
         "duplicate_text_rows": dup_texts,
         "label_distribution": dict(labels),
@@ -121,12 +134,35 @@ def audit_single(
 def audit_splits(paths: list[Path], *, id_field: str, text_field: str) -> dict:
     loaded: list[tuple[Path, set[str], set[str], list[tuple[int, str]]]] = []
     malformed: dict[str, list[tuple[int, str]]] = {}
+    malformed_counts: dict[str, int] = {}
+    missing_id_rows: dict[str, int] = {}
+    empty_splits: list[str] = []
+    empty_text_splits: list[str] = []
+
     for p in paths:
         rows, errs = _load_jsonl(p)
         if errs:
             malformed[str(p)] = errs[:10]
-        ids = {uid for r in rows if (uid := _extract_id(r, id_field)) is not None}
-        texts = {_norm_text(str(r[text_field])) for r in rows if text_field in r and r[text_field] is not None}
+            malformed_counts[str(p)] = len(errs)
+        if len(rows) == 0:
+            empty_splits.append(str(p))
+
+        extracted = [_extract_id(r, id_field) for r in rows]
+        missing_cnt = sum(1 for uid in extracted if uid is None)
+        if missing_cnt > 0:
+            missing_id_rows[str(p)] = missing_cnt
+        ids = {uid for uid in extracted if uid is not None}
+
+        texts: set[str] = set()
+        for r in rows:
+            val = r.get(text_field)
+            if val is not None:
+                norm_t = _norm_text(str(val))
+                if norm_t:
+                    texts.add(norm_t)
+        if rows and not texts:
+            empty_text_splits.append(str(p))
+
         loaded.append((p, ids, texts, errs))
 
     overlaps = []
@@ -144,11 +180,28 @@ def audit_splits(paths: list[Path], *, id_field: str, text_field: str) -> dict:
                     "n_text_overlap": len(txt_ov),
                 })
 
+    insufficient_splits = len(paths) < 2
+    hard_fail = bool(
+        insufficient_splits
+        or malformed
+        or missing_id_rows
+        or empty_splits
+        or empty_text_splits
+        or overlaps
+    )
     return {
         "splits": [str(p) for p in paths],
+        "n_splits": len(paths),
+        "insufficient_splits": insufficient_splits,
+        "empty_splits": empty_splits,
+        "empty_text_splits": empty_text_splits,
+        "n_malformed_total": sum(malformed_counts.values()),
+        "malformed_counts": malformed_counts,
         "malformed": malformed,
+        "n_missing_id_rows": sum(missing_id_rows.values()),
+        "missing_id_rows": missing_id_rows,
         "overlaps": overlaps,
-        "passed": not malformed and not overlaps,
+        "passed": not hard_fail,
     }
 
 
@@ -156,22 +209,26 @@ def _index_parallel_rows(
     rows: list[dict],
     *,
     id_field: str,
-) -> tuple[dict[str, dict], int, list[str]]:
-    """Index rows by ID suffix while tracking missing IDs and duplicate suffixes."""
+) -> tuple[dict[str, dict], int, int, list[str]]:
+    """Index rows by ID suffix while tracking missing IDs, empty suffixes, and duplicate suffixes."""
     indexed: dict[str, dict] = {}
     missing_ids = 0
+    empty_suffixes = 0
     duplicates: list[str] = []
     for row in rows:
         uid = _extract_id(row, id_field)
         if uid is None:
             missing_ids += 1
             continue
-        suffix = _id_suffix(uid)
+        suffix = _id_suffix(uid).strip()
+        if not suffix:
+            empty_suffixes += 1
+            continue
         if suffix in indexed:
             duplicates.append(suffix)
         else:
             indexed[suffix] = row
-    return indexed, missing_ids, sorted(set(duplicates))
+    return indexed, missing_ids, empty_suffixes, sorted(set(duplicates))
 
 
 def audit_parallel(
@@ -184,8 +241,11 @@ def audit_parallel(
     src_rows, src_errs = _load_jsonl(src_path)
     tgt_rows, tgt_errs = _load_jsonl(tgt_path)
 
-    src_map, src_missing, src_dups = _index_parallel_rows(src_rows, id_field=id_field)
-    tgt_map, tgt_missing, tgt_dups = _index_parallel_rows(tgt_rows, id_field=id_field)
+    src_map, src_missing, src_empty_suffix, src_dups = _index_parallel_rows(src_rows, id_field=id_field)
+    tgt_map, tgt_missing, tgt_empty_suffix, tgt_dups = _index_parallel_rows(tgt_rows, id_field=id_field)
+
+    src_missing_labels = sum(1 for r in src_rows if label_field not in r or r[label_field] is None)
+    tgt_missing_labels = sum(1 for r in tgt_rows if label_field not in r or r[label_field] is None)
 
     missing_in_tgt = sorted(set(src_map) - set(tgt_map))
     missing_in_src = sorted(set(tgt_map) - set(src_map))
@@ -194,14 +254,22 @@ def audit_parallel(
     for k in common:
         a = src_map[k].get(label_field)
         b = tgt_map[k].get(label_field)
-        if a != b:
+        if a is None or b is None:
+            continue
+        if isinstance(a, bool) != isinstance(b, bool) or a != b:
             mismatches.append({"id_suffix": k, "src": a, "tgt": b})
 
+    empty_file = len(src_rows) == 0 or len(tgt_rows) == 0
     hard_fail = bool(
-        src_errs
+        empty_file
+        or src_errs
         or tgt_errs
         or src_missing
         or tgt_missing
+        or src_empty_suffix
+        or tgt_empty_suffix
+        or src_missing_labels
+        or tgt_missing_labels
         or src_dups
         or tgt_dups
         or missing_in_tgt
@@ -211,15 +279,26 @@ def audit_parallel(
     return {
         "src": str(src_path),
         "tgt": str(tgt_path),
+        "n_src_rows": len(src_rows),
+        "n_tgt_rows": len(tgt_rows),
+        "empty_file": empty_file,
         "n_common": len(common),
         "src_missing_id_rows": src_missing,
         "tgt_missing_id_rows": tgt_missing,
+        "src_empty_id_suffix_rows": src_empty_suffix,
+        "tgt_empty_id_suffix_rows": tgt_empty_suffix,
+        "src_missing_label_rows": src_missing_labels,
+        "tgt_missing_label_rows": tgt_missing_labels,
+        "n_src_duplicate_id_suffixes": len(src_dups),
+        "n_tgt_duplicate_id_suffixes": len(tgt_dups),
         "src_duplicate_id_suffixes": src_dups[:10],
         "tgt_duplicate_id_suffixes": tgt_dups[:10],
         "missing_in_tgt": len(missing_in_tgt),
         "missing_in_src": len(missing_in_src),
         "n_label_mismatches": len(mismatches),
         "mismatch_sample": mismatches[:10],
+        "n_malformed_src": len(src_errs),
+        "n_malformed_tgt": len(tgt_errs),
         "malformed": {"src": src_errs[:10], "tgt": tgt_errs[:10]},
         "passed": not hard_fail,
     }
@@ -275,7 +354,8 @@ def main() -> int:
             status = "PASS" if s["passed"] else "FAIL"
             print(
                 f"[{status}] {s['file']}: rows={s['n_rows']}, unique_ids={s['n_unique_ids']}, "
-                f"dup_id_rows={s['n_duplicate_id_rows']}, malformed={len(s['malformed_json_lines'])}"
+                f"dup_id_rows={s['n_duplicate_id_rows']}, missing_ids={s['missing_id_rows']}, "
+                f"malformed={s['n_malformed_json_lines']}, empty_file={s['empty_file']}"
             )
             print(f"  labels={s['label_distribution']} (max_dev={s['max_label_dev_from_uniform']:.1%})")
             for w in s["warnings"]:
@@ -283,16 +363,26 @@ def main() -> int:
         if "splits" in report:
             sp = report["splits"]
             status = "PASS" if sp["passed"] else "FAIL"
-            print(f"[{status}] cross-split leakage check ({len(sp['splits'])} files): overlaps={sp['overlaps']}")
+            print(
+                f"[{status}] cross-split leakage check ({sp['n_splits']} files): "
+                f"insufficient_splits={sp['insufficient_splits']}, "
+                f"empty_splits={len(sp['empty_splits'])}, empty_text_splits={len(sp['empty_text_splits'])}, "
+                f"missing_ids={sp['n_missing_id_rows']}, malformed={sp['n_malformed_total']}, "
+                f"overlaps={sp['overlaps']}"
+            )
         if "parallel" in report:
             pa = report["parallel"]
             status = "PASS" if pa["passed"] else "FAIL"
             print(
                 f"[{status}] parallel alignment: common={pa['n_common']}, "
+                f"rows=(src:{pa['n_src_rows']}, tgt:{pa['n_tgt_rows']}), "
                 f"missing_tgt={pa['missing_in_tgt']}, missing_src={pa['missing_in_src']}, "
                 f"label_mismatches={pa['n_label_mismatches']}, "
-                f"dup_suffixes=(src:{len(pa['src_duplicate_id_suffixes'])}, tgt:{len(pa['tgt_duplicate_id_suffixes'])}), "
-                f"missing_ids=(src:{pa['src_missing_id_rows']}, tgt:{pa['tgt_missing_id_rows']})"
+                f"missing_labels=(src:{pa['src_missing_label_rows']}, tgt:{pa['tgt_missing_label_rows']}), "
+                f"dup_suffixes=(src:{pa['n_src_duplicate_id_suffixes']}, tgt:{pa['n_tgt_duplicate_id_suffixes']}), "
+                f"empty_suffixes=(src:{pa['src_empty_id_suffix_rows']}, tgt:{pa['tgt_empty_id_suffix_rows']}), "
+                f"missing_ids=(src:{pa['src_missing_id_rows']}, tgt:{pa['tgt_missing_id_rows']}), "
+                f"malformed=(src:{pa['n_malformed_src']}, tgt:{pa['n_malformed_tgt']})"
             )
     return 0 if report["passed"] else 1
 

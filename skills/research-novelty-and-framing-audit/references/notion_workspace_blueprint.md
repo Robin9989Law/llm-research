@@ -23,7 +23,7 @@ CREATE TABLE "研究工作日志与成果库" (
   "工作成果" TITLE,
   "序号" NUMBER,
   "时间" RICH_TEXT,
-  "日期" SELECT('2026-12-01':gray),
+  "日期" SELECT('<YYYY-MM-DD>':gray),
   "记录时间" CREATED_TIME,
   "阶段" SELECT(
     '立项与检索':blue,

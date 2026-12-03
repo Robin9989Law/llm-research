@@ -44,12 +44,12 @@ Operate two Colab accounts cleanly without clobbering session state:
 | Role | Access Path | State & Auth Convention |
 | :--- | :--- | :--- |
 | **Account A (Primary/MCP)** | Magpie `colab__*` MCP tools or `colab --auth=oauth2` | Uses default MCP session or default OAuth state; check quota via `colab__get_subscription`. |
-| **Account B (Secondary / CLI Ultra)** | `colab --auth=adc --config /tmp/colab_<label>.json` (or `~/.local/bin/colab`) | Isolate session state per account/agent via `--config <scratch_json>` so `~/.config/colab-cli/sessions.json` is never overwritten. Check quota via `colab --auth=adc usage`. |
+| **Account B (Secondary / CLI Ultra)** | `colab --auth=adc --config /tmp/colab_<label>.json` (or `~/.local/bin/colab`) | Isolate session state per account/agent via `--config <scratch_json>` so `~/.config/colab-cli/sessions.json` is never overwritten. Check quota via `colab --auth=adc --config /tmp/colab_<label>.json usage`. |
 
 ### Critical `colab` CLI Guardrails
 
 - **Prevent silent GPU reassignment**: Prefix all operational commands against an
-  existing runtime (`exec`, `upload`, `download`, `ls`, `status`) with
+  existing runtime (`exec`, `upload`, `download`, `ls`, `status`, `stop`) with
   `COLAB_CLI_ASSIGN_RETRIES=0`.
 - **`colab exec` runs Python, not raw bash**: `colab exec` sends code to the
   remote IPython kernel (`cwd=/content`). Run shell pipelines via `subprocess`
@@ -70,13 +70,14 @@ Operate two Colab accounts cleanly without clobbering session state:
 1. **High-VRAM Rotation (`G4 -> A100 -> H100`)**:
    - When allocating a new runtime, rotate across high-VRAM tiers:
      ```bash
-     colab --auth=adc --config /tmp/colab_<label>.json new -s gpu-w2 --gpu G4
+     colab --auth=adc --config /tmp/colab_<label>.json new -s <session_name> --gpu G4  # e.g., -s gpu-w2
      # fallback / rotate: --gpu A100 --high-mem -> --gpu A100 -> --gpu H100
      ```
    - Treat `40GB` A100 instances as temporary/fallback only: once an `80GB/96GB`
      card is secured and data is synced/drained, stop the `40GB` runtime
-     (`colab stop -s <name>`) to avoid burning CU.
-   - Monitor remaining Compute Units (`usage`) and burn rate (`CU/hr`) actively;
+     (`COLAB_CLI_ASSIGN_RETRIES=0 colab --auth=adc --config /tmp/colab_<label>.json stop -s <name>`,
+     or `COLAB_CLI_ASSIGN_RETRIES=0 colab stop -s <name>` for default OAuth2) to avoid burning CU.
+   - Monitor remaining Compute Units (`colab --auth=adc --config /tmp/colab_<label>.json usage`) and burn rate (`CU/hr`) actively;
      switch to the secondary account before exhaustion.
 2. **Target `>= 80%` Effective GPU Utilization**:
    - When substantial free VRAM is available (e.g., `>= 24 GiB`), keep KV
@@ -85,11 +86,11 @@ Operate two Colab accounts cleanly without clobbering session state:
      per-item CPU offloading.
 3. **Blackwell `G4` (`RTX PRO 6000 96GB`) vs. `A100` Hardware Separation**:
    - `G4` delivers fast BF16 inference but very slow **FP64** (`1:64`). Never
-     re-run expensive FP64 Ridge fits (`torch.linalg.solve`) redundantly on
-     `G4`: load pre-fitted checkpoints (`--mapper-ckpt` / baseline `.pt`)
-     fitted once on `A100` or cached from prior seeds.
+     re-run expensive FP64 solves (e.g., FP64 Ridge fits via `torch.linalg.solve`)
+     redundantly on `G4`: load pre-fitted checkpoints (e.g., `--mapper-ckpt` /
+     baseline `.pt`) fitted once on `A100` or cached from prior seeds.
    - **Never mix hardware latencies in one summary**: When running accuracy
-     completions on `G4`, pass `--skip-ttft` so pure `A100-SXM4-80GB` TTFT
+     completions on `G4`, pass `--skip-ttft` (or equivalent latency-skip flag) so pure `A100-SXM4-80GB` TTFT
      benchmarks are never overwritten or contaminated.
 
 ## 4. Keep-Alive, 24h Pre-Reclaim Backup & Session Handoff
@@ -101,12 +102,14 @@ Operate two Colab accounts cleanly without clobbering session state:
      matmul + active process/log/output checks (auto-pulling newly completed
      `summary*.json` and `per_item*.jsonl` files).
    - Once all outputs are verified locally and the runtime is no longer needed,
-     run `colab stop -s <name>` and cancel the daemon via `manage_task(kill)`.
+     run `COLAB_CLI_ASSIGN_RETRIES=0 colab --auth=adc --config /tmp/colab_<label>.json stop -s <name>`
+     (or `COLAB_CLI_ASSIGN_RETRIES=0 colab stop -s <name>` for default OAuth2)
+     and cancel the daemon via `manage_task` (`Action="kill"`).
 2. **24-Hour Runtime Reclamation Protocol**:
    - Colab reclaims runtimes around the 24h mark. Before expiry (or when
      replacing a card), proactively pull:
      - All partial/complete `per_item*.jsonl` and `summary*.json` files
-     - Fitted mapper checkpoints (`*.pt`) and trained LoRA adapters (`tar` +
+     - Fitted checkpoints (`*.pt`) and trained LoRA adapters (`tar` +
        integrity check)
      - Sync code snapshot (`/tmp/*_sync.tar.gz`)
 3. **Zero-Drop Cross-Session Handoff Protocol**:
@@ -123,5 +126,6 @@ Operate two Colab accounts cleanly without clobbering session state:
       conversation ID.
    4. **Gate**: Only after the relay session confirms its own keep-alive cron
       and GPU control are active (`RUN_STATE_RUNNING` + confirmation),
-      verify via `manage_task(list)` and kill old keep-alive crons, then
+      verify via `manage_task` (`Action="list"`) and cancel old keep-alive crons
+      (`Action="kill"`), then
       archive the old conversation via `UpdateConversation({"conversationId": "<old_conversation_id>", "annotations": {"archived": true}})`.

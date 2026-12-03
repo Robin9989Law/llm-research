@@ -61,7 +61,7 @@ Coordinator and spawn two standalone peer sessions via `ConversationService`
 | **Main Coordinator** (Main Session) | Routes messages (`send_message`), tracks gates, enforces execution priority, summarizes verified outcomes, answers user Q&A | Never write/patch non-trivial code inline in main context (delegate to coding subagent); never self-approve gates; never fabricate unverified metrics |
 | **Coding Subagents** (`invoke_subagent`) | Implement code fixes, write adversarial `RED->GREEN` tests, run local CPU checks (`pytest`, `--dry-run-scan-only`), sync docs | Never push unverified diffs or launch remote GPU runs |
 | **Independent Blind Reviewer** (Peer Session) | Delegates clean-slate `LLM-research` audits via `invoke_subagent` on plans, pushed `commit SHA` diffs, small-N GPU smokes, and full runs; archives `reviews/*.md` | Never edits implementation code directly or relies on author summaries without verifying `file:line` & outputs |
-| **Remote GPU Executor** (Peer Session) | Keeps main context light for GPU keep-alive crons (`*/25`), message routing, and summaries; delegates concrete sync, `0-GPU Pre-Sync`, smoke/full launches, and result pulls/checks via `invoke_subagent` (`gpu-experiment-runner`) | Never launches GPU training/eval without Coordinator's post-signoff Go; never resumes over `STOP & FIX` stale artifacts; never runs heavy multi-step execution directly in main context |
+| **Remote GPU Executor** (Peer Session) | Keeps main context light for GPU keep-alive crons (`*/25`), message routing, and summaries; delegates concrete sync, `0-GPU Pre-Sync`, smoke/full launches, and result pulls/checks via `invoke_subagent` (defined via `define_subagent`, e.g., `gpu-experiment-runner`) | Never launches GPU training/eval without Coordinator's post-signoff Go; never resumes over `STOP & FIX` stale artifacts; never runs heavy multi-step execution directly in main context |
 
 *Pair with `@skill:experiment-redline-audit` for test design and
 `@skill:colab-gpu-experiment-ops` for Colab/VRAM hardware execution.*
@@ -94,6 +94,14 @@ Trigger immediately if Reviewer emits `STOP & FIX` OR Smoke/Executor hits a redl
 3. **Subagent Red->Green Patch**: Dispatch coding subagent to (a) archive/verify response doc (`reviews/YYYY-MM-DD_*_response.md`), (b) fix root cause + add deterministic adversarial `RED->GREEN` unit test catching the exact failure mode, and (c) re-run full `0-compute` suite.
 4. **Re-Audit Loop**: Push new `commit SHA` -> obtain Reviewer re-audit sign-off -> re-run `Smoke` before unlocking full scale.
 
-## 4. Compute-Priority Scheduling & Waiting-Mode Deferral Rule
+## 4. Compute-Priority Scheduling, Parallel Subagent Dispatch & Waiting-Mode Deferral
 
 When a remote GPU node is provisioned and sitting idle on `HOLD`, ask Reviewer to **prioritize the blocking `commit SHA` code/smoke gate sign-off** ahead of parallel non-blocking post-hoc audit reports, preventing paid compute idle waste without ever bypassing a correctness gate. While Coordinator is actively executing or unblocking a compute gate, Reviewer operates in **waiting mode**: archive completed non-blocking documentation/closeout reports locally in `reviews/` first and withhold sending them until the blocking GPU gate clears (avoiding interrupting Coordinator's active context).
+
+### Priority-Ordered Parallel Subagent Dispatch
+
+- **Parallel Dispatch on Independent Tasks**: When the Main Coordinator (默认执行会话) or Remote GPU Executor receives multiple independent tasks simultaneously, dispatch multiple `invoke_subagent` calls **in parallel** rather than serializing them—provided write targets are disjoint (or use `Workspace: "share"` / `"branch"` to avoid concurrent edits to the same file).
+- **Explicit Priority Ranking (Execution / Compute / Submission)**:
+  1. **P0 (Blocking Compute / Gate Fixes)**: Fixing `STOP & FIX` bugs, running Smoke/Full runs, or submitting blocking `commit SHA` audits to unblock provisioned GPUs.
+  2. **P1 (Pre-Sync / Parallel Experiment Prep)**: `0-GPU Pre-Sync`, environment prep, and independent experiment branches.
+  3. **P2 (Non-Blocking Housekeeping)**: Documentation polish, UI/tooling tasks, or historical audits (do not delay P0 dispatch or interrupt active P0 gates).

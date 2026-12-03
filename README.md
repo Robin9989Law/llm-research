@@ -44,7 +44,7 @@
 ## 🔄 三会话闭环与四阶段流水线
 
 <div align="center">
-  <img src="assets/architecture.png" alt="llm-research 机制结构图" width="960" />
+  <img src="assets/architecture.jpg" alt="llm-research 机制结构图" width="960" />
 </div>
 
 <details>

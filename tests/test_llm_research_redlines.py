@@ -850,6 +850,6 @@ def test_multi_session_skill_models_and_priority_parallel_dispatch():
     skill_text = (REPO_ROOT / "skills" / "multi-session-research-ops" / "SKILL.md").read_text(encoding="utf-8")
     assert "gemini-4-hydrogen-high" in skill_text
     assert "gemini-4-neon-high" in skill_text
-    assert "Priority-Ordered Parallel Subagent Dispatch" in skill_text
+    assert "优先级并行子智能体派发" in skill_text
     assert "P0" in skill_text and "P1" in skill_text and "P2" in skill_text
 

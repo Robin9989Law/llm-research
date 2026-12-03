@@ -123,16 +123,15 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     assert "Hydrogen High" in skill_text
     assert "gemini-4-neon-high" in skill_text
     assert "Neon High" in skill_text
-    assert "Priority-Ordered Parallel Subagent Dispatch" in skill_text
+    assert "优先级并行子智能体派发" in skill_text
     assert "P0" in skill_text and "P1" in skill_text and "P2" in skill_text
 
     # Working language & plain-language rule & reviews/*.md immutability
     assert "简体中文" in skill_text
-    assert "Simplified Chinese" in skill_text
     assert "通俗直白的简体中文大白话" in skill_text
     assert "直到最后撰写正式论文阶段" in skill_text
     assert "reviews/*.md" in skill_text
-    assert "read-only" in skill_text
+    assert "只读" in skill_text
     assert "*_response.md" in skill_text
 
     # 4-question substantive sign-off gate
@@ -148,7 +147,7 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     assert "Non-Blocking Note" in skill_text
     assert "git diff" in skill_text
     assert "Finding ID" in skill_text
-    assert "2 consecutive `STOP & FIX` rounds" in skill_text
+    assert "连续 2 轮 `STOP & FIX`" in skill_text
     assert "分歧对照单" in skill_text
     for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
         assert field in skill_text
@@ -172,7 +171,6 @@ def test_safe_review_window_gpu_prep_rules():
 
     # multi-session-research-ops/SKILL.md (Section 2 Stage 2 & Section 4)
     for sec in (sec_2, sec_4):
-        assert "Safe Review-Window GPU Prep" in sec
         assert "评审等待期防显卡空转" in sec
         assert "GO_SMOKE" in sec and "GO_FULL" in sec
         assert "40GB" in sec and "A100" in sec
@@ -212,8 +210,13 @@ def test_safe_review_window_gpu_prep_rules():
     assert "40GB" in colab_text and "A100" in colab_text
 
     # [F-06] Isolated frozen-SHA directory / zero-shared-diff guard for step 4(c)
+    assert "独立隔离目录" in sec_2
+    assert "冻结 commit SHA" in sec_2
+    assert "<commit_sha>" in sec_2
+    assert "git diff" in sec_2
+    assert "loader/util/config 零共享改动" in sec_2
+
     for doc_name, section_text in (
-        ("multi-session-research-ops/SKILL.md", sec_2),
         ("handoff_templates.md", sec_c),
         ("colab-gpu-experiment-ops/SKILL.md", colab_text),
     ):

@@ -217,7 +217,7 @@ def validate_project_root(raw_path: str | Path) -> Path:
 def is_sensitive_name(name: str) -> bool:
     """Return True if a file or directory name matches sensitive patterns."""
     low = name.lower()
-    if low == ".env" or low.startswith(".env."):
+    if low.startswith(".env"):
         return True
     if low.endswith(".pem") or low.endswith(".key"):
         return True
@@ -282,6 +282,7 @@ def is_holdout_path(rel_path_str: str, path: Path, sealed_splits: set[str]) -> b
     if HOLDOUT_NAME_RE.search(norm_rel):
         return True
     if sealed_splits:
+        rel_low = norm_rel.lower()
         stem_low = path.stem.lower()
         name_low = path.name.lower()
         parts_low = [pt.lower() for pt in Path(norm_rel).parts[:-1]]
@@ -289,7 +290,7 @@ def is_holdout_path(rel_path_str: str, path: Path, sealed_splits: set[str]) -> b
             sp = split.strip().lower()
             if not sp:
                 continue
-            if stem_low == sp or name_low.startswith(f"{sp}."):
+            if rel_low == sp or name_low == sp or stem_low == sp or name_low.startswith(f"{sp}."):
                 return True
             if sp in parts_low and path.suffix.lower() in {".jsonl", ".json", ".csv", ".tsv", ".parquet"}:
                 return True
@@ -327,16 +328,16 @@ def resolve_data_dir(data_dir: str | Path | None = None) -> Path:
 
 def _assert_no_symlinks_under(base: Path, target: Path) -> None:
     """Ensure neither base nor any path component up to target is a symlink."""
-    if base.exists() and base.is_symlink():
+    if base.is_symlink():
         raise OSError(f"Refusing symlink data directory: {base}")
     if target.is_relative_to(base):
         rel = target.relative_to(base)
         cur = base
         for part in rel.parts:
             cur = cur / part
-            if cur.exists() and cur.is_symlink():
+            if cur.is_symlink():
                 raise OSError(f"Refusing symlink path in data dir: {cur}")
-    elif target.exists() and target.is_symlink():
+    elif target.is_symlink():
         raise OSError(f"Refusing symlink target: {target}")
 
 
@@ -1027,13 +1028,23 @@ def _collect_audit_reports(data_dir: Path, root_resolved: Path) -> tuple[dict[st
 
     reports: dict[str, Any] = {}
     timeline: list[dict[str, Any]] = []
+    valid_auditors = set(AUDITORS_ORDER)
 
     for base_dir, source_label in ((repo_audits_dir, "workspace"), (plugin_audits_dir, "plugin_data")):
         if not base_dir.exists() or base_dir.is_symlink() or not base_dir.is_dir():
             continue
-        for auditor in AUDITORS_ORDER:
-            fpath = base_dir / f"{auditor}.json"
-            if not fpath.exists() or fpath.is_symlink():
+        try:
+            entries = sorted(base_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for fpath in entries:
+            if fpath.is_symlink() or not fpath.is_file():
+                continue
+            if not fpath.name.startswith("audit_") or fpath.suffix != ".json":
+                continue
+            report_key = fpath.stem
+            base_auditor = report_key.split("__", 1)[0]
+            if base_auditor not in valid_auditors:
                 continue
             text = _read_text_bounded(fpath)
             if text is None:
@@ -1044,7 +1055,10 @@ def _collect_audit_reports(data_dir: Path, root_resolved: Path) -> tuple[dict[st
                 continue
             if isinstance(data, dict):
                 data.setdefault("source", source_label)
-                reports[auditor] = data
+                data.setdefault("auditor", base_auditor)
+                if "__" in report_key and not data.get("subcommand"):
+                    data["subcommand"] = report_key.split("__", 1)[1]
+                reports[report_key] = data
 
         hist_path = base_dir / "history.jsonl"
         if hist_path.exists() and not hist_path.is_symlink():
@@ -1059,11 +1073,15 @@ def _collect_audit_reports(data_dir: Path, root_resolved: Path) -> tuple[dict[st
                     except (ValueError, TypeError):
                         continue
                     if isinstance(item, dict):
+                        au = str(item.get("auditor") or "")
+                        sub = item.get("subcommand")
+                        if au and not item.get("label"):
+                            item["label"] = f"{au}:{sub}" if sub else au
                         timeline.append(item)
 
     if not timeline and reports:
-        for auditor, rep in reports.items():
-            summary = _summarize_report(auditor, rep)
+        for report_key, rep in reports.items():
+            summary = _summarize_report(report_key, rep)
             timeline.append(summary)
 
     timeline.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
@@ -1099,6 +1117,11 @@ def _extract_report_counts(rep: dict[str, Any]) -> tuple[bool | None, int, int, 
 
 
 def _summarize_report(auditor: str, rep: dict[str, Any]) -> dict[str, Any]:
+    base_auditor = str(rep.get("auditor") or auditor.split("__", 1)[0])
+    sub = rep.get("subcommand")
+    if not sub and "__" in auditor:
+        sub = auditor.split("__", 1)[1]
+    label = f"{base_auditor}:{sub}" if sub else base_auditor
     passed, rc, v_count, w_count = _extract_report_counts(rep)
     if rc not in (0, 1):
         status = "error"
@@ -1110,13 +1133,42 @@ def _summarize_report(auditor: str, rep: dict[str, Any]) -> dict[str, Any]:
         status = "pass"
     return {
         "timestamp": str(rep.get("timestamp") or ""),
-        "auditor": auditor,
-        "subcommand": rep.get("subcommand"),
+        "auditor": base_auditor,
+        "subcommand": sub,
+        "label": label,
         "status": status,
         "passed": passed,
         "returncode": rc,
         "violations_count": v_count,
         "warnings_count": w_count,
+    }
+
+
+def _aggregate_paper_bucket(
+    key: str,
+    label: str,
+    items: list[tuple[str, str, dict[str, Any]]],
+) -> dict[str, str]:
+    if not items:
+        return {"key": key, "label": label, "status": "unrun", "detail": "未运行"}
+    rank = {"pass": 0, "warn": 1, "fail": 2, "error": 3}
+    worst_status = "pass"
+    total_v = 0
+    total_w = 0
+    subs: list[str] = []
+    for rep_key, sub, rep in items:
+        s = _summarize_report(rep_key, rep)
+        st = s["status"]
+        if rank.get(st, 0) > rank.get(worst_status, 0):
+            worst_status = st
+        total_v += int(s["violations_count"])
+        total_w += int(s["warnings_count"])
+        subs.append(sub or rep_key)
+    return {
+        "key": key,
+        "label": label,
+        "status": worst_status,
+        "detail": f"{', '.join(subs)}: 违规 {total_v} / 提醒 {total_w}",
     }
 
 
@@ -1142,22 +1194,27 @@ def _build_redline_grid(
 
     stats_cell = _from_report("audit_stats", "统计功效", "stats_power")
 
-    # audit_paper subcommands split into bib_doi, figure_svg, consistency
-    paper_rep = reports.get("audit_paper")
-    bib_cell = {"key": "bib_doi", "label": "引用/DOI", "status": "unrun", "detail": "未运行"}
-    fig_cell = {"key": "figure_svg", "label": "图字号/SVG", "status": "unrun", "detail": "未运行"}
-    cons_cell = {"key": "consistency", "label": "数字一致性", "status": "unrun", "detail": "未运行"}
+    # audit_paper subcommands split independently into bib_doi, figure_svg, consistency
+    bib_items: list[tuple[str, str, dict[str, Any]]] = []
+    fig_items: list[tuple[str, str, dict[str, Any]]] = []
+    cons_items: list[tuple[str, str, dict[str, Any]]] = []
 
-    if isinstance(paper_rep, dict):
-        sub = str(paper_rep.get("subcommand") or "")
-        s = _summarize_report("audit_paper", paper_rep)
-        cell_data = {"status": s["status"], "detail": f"{sub}: 违规 {s['violations_count']} / 提醒 {s['warnings_count']}"}
+    for rep_key, rep in reports.items():
+        if not isinstance(rep, dict):
+            continue
+        if not (rep_key == "audit_paper" or rep_key.startswith("audit_paper__") or rep.get("auditor") == "audit_paper"):
+            continue
+        sub = str(rep.get("subcommand") or (rep_key.split("__", 1)[1] if "__" in rep_key else ""))
         if sub == "bib-check":
-            bib_cell = {"key": "bib_doi", "label": "引用/DOI", **cell_data}
+            bib_items.append((rep_key, sub, rep))
         elif sub in {"svg-check", "svg-layout-check", "pdf-text-check", "fig-lint"}:
-            fig_cell = {"key": "figure_svg", "label": "图字号/SVG", **cell_data}
+            fig_items.append((rep_key, sub, rep))
         elif sub in {"tex-sync", "consistency-sweep", "claim-hygiene"}:
-            cons_cell = {"key": "consistency", "label": "数字一致性", **cell_data}
+            cons_items.append((rep_key, sub, rep))
+
+    bib_cell = _aggregate_paper_bucket("bib_doi", "引用/DOI", bib_items)
+    fig_cell = _aggregate_paper_bucket("figure_svg", "图字号/SVG", fig_items)
+    cons_cell = _aggregate_paper_bucket("consistency", "数字一致性", cons_items)
 
     card_cell = _from_report("audit_paper_card", "精读卡", "paper_card")
     reb_cell = _from_report("audit_rebuttal", "Rebuttal", "rebuttal")
@@ -1435,13 +1492,41 @@ def _detect_stages(
         if tex_files
         else _make_milestone(STAGE_MILESTONE_DEFS[2]["milestones"][0], "pending", "未检测到产物")
     )
-    m_bib = _milestone_from_audit(
-        STAGE_MILESTONE_DEFS[2]["milestones"][1],
-        "audit_paper",
-        reports,
-        fallback_files=tex_files + bib_files,
-        fallback_msg="已有稿件/引文文件，待运行 audit_paper" if (tex_files or bib_files) else "",
-    )
+    paper_reps = [
+        (k, r)
+        for k, r in reports.items()
+        if (k == "audit_paper" or k.startswith("audit_paper__")) and isinstance(r, dict)
+    ]
+    if paper_reps:
+        paper_summaries = [_summarize_report(k, r) for k, r in paper_reps]
+        if any(s["status"] in {"fail", "error"} for s in paper_summaries):
+            total_v = sum(s["violations_count"] for s in paper_summaries)
+            m_bib = _make_milestone(
+                STAGE_MILESTONE_DEFS[2]["milestones"][1],
+                "fail",
+                f"{max(total_v, 1)} 项违规待修",
+            )
+        elif any(s["status"] == "warn" for s in paper_summaries):
+            total_w = sum(s["warnings_count"] for s in paper_summaries)
+            m_bib = _make_milestone(
+                STAGE_MILESTONE_DEFS[2]["milestones"][1],
+                "warn",
+                f"{total_w} 项提醒待核",
+            )
+        else:
+            m_bib = _make_milestone(
+                STAGE_MILESTONE_DEFS[2]["milestones"][1],
+                "done",
+                "已通过（0 违规）",
+            )
+    elif tex_files or bib_files:
+        m_bib = _make_milestone(
+            STAGE_MILESTONE_DEFS[2]["milestones"][1],
+            "warn",
+            "已有稿件/引文文件，待运行 audit_paper",
+        )
+    else:
+        m_bib = _make_milestone(STAGE_MILESTONE_DEFS[2]["milestones"][1], "pending", "未检测到产物")
     if tex_files:
         if len(author_needed_items) == 0:
             m_claim = _make_milestone(
@@ -1535,12 +1620,12 @@ def _detect_stages(
         if (r.lower().endswith(".tex") or r.lower().endswith(".bib"))
         and not any(kw in r.lower() for kw in ("rebuttal", "response", "redline"))
     ]
-    if "audit_paper" in reports:
-        s3_signals.append("audit:audit_paper")
+    for k, _ in paper_reps:
+        s3_signals.append(f"audit:{k}")
     if (
         s3_signals
-        and "audit_paper" in reports
-        and _summarize_report("audit_paper", reports["audit_paper"])["status"] == "pass"
+        and paper_reps
+        and all(_summarize_report(k, r)["status"] == "pass" for k, r in paper_reps)
         and len(author_needed_items) == 0
     ):
         s3_status = "done"
@@ -1903,7 +1988,7 @@ def format_dashboard_summary_lines(snapshot: dict[str, Any]) -> str:
         f"｜Holdout 账本：{au['holdout_status']}"
     )
     line3 = (
-        f"红线体检：通过 {au['passed_count']} / 违规 {au['failed_count']} / 提醒 {au['warning_count']} 条"
+        f"红线体检：通过 {au['passed_count']} 份 / 违规失败 {au['failed_count']} 份 / 提醒 {au['warning_count']} 条"
         f"｜待补人工项：{au['author_needed_count']} 条｜异常记录：{snapshot['anomalies_count']} 条"
     )
     return f"{line1}\n{line2}\n{line3}"

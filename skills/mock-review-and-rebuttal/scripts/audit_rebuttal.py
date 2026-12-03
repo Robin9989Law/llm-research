@@ -24,6 +24,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import json
 import re
 import sys
@@ -98,22 +99,38 @@ def read_latex_project(
     preserve_reviewer_anchors: bool = False,
     root_dir: Path | None = None,
 ) -> str:
-    """Recursively read a LaTeX file and expand \\input/\\include with cycle and missing checks."""
+    """Recursively read a LaTeX file and expand \\input/\\include with cycle, root, and missing checks."""
     resolved = path.resolve()
+    project_root = (root_dir if root_dir is not None else resolved.parent).resolve()
+    if not resolved.is_relative_to(project_root):
+        raise InputFormatError(
+            f"LaTeX include target {path} resolves outside project root {project_root}"
+        )
     if resolved in ancestors:
         chain = " -> ".join(str(item) for item in (*ancestors, resolved))
         raise InputFormatError(f"Circular LaTeX include detected: {chain}")
     if not resolved.is_file():
         raise InputFormatError(f"File not found: {path}")
 
-    project_root = root_dir if root_dir is not None else resolved.parent
     text = strip_comments(
         _read_text(resolved),
         preserve_reviewer_anchors=preserve_reviewer_anchors,
     )
+    comment_spans = [
+        (m.start() + len(m.group(1)), m.end())
+        for m in COMMENT_LINE_ALL_RE.finditer(text)
+    ]
+    comment_starts = [span[0] for span in comment_spans]
+
+    def _in_comment(pos: int) -> bool:
+        idx = bisect_right(comment_starts, pos) - 1
+        return idx >= 0 and pos < comment_spans[idx][1]
 
     def _expand(match: re.Match[str]) -> str:
         prefix = match.group(1)
+        cmd_pos = match.start() + len(prefix)
+        if _in_comment(cmd_pos):
+            return match.group(0)
         raw_target = match.group(2).strip()
         if not raw_target or "\\" in raw_target:
             raise InputFormatError(
@@ -132,8 +149,33 @@ def read_latex_project(
             for root in search_roots
             for cand in _include_candidates(root, target)
         ]
-        found = next((cand for cand in candidates if cand.is_file()), None)
+        in_root_candidates: list[Path] = []
+        escaped_candidates: list[tuple[Path, Path]] = []
+        for cand in candidates:
+            try:
+                cand_resolved = cand.resolve()
+            except (OSError, RuntimeError) as exc:
+                raise InputFormatError(
+                    f"Invalid LaTeX include target {raw_target!r} in {resolved}: {exc}"
+                ) from exc
+            if cand_resolved.is_relative_to(project_root):
+                in_root_candidates.append(cand_resolved)
+            else:
+                escaped_candidates.append((cand, cand_resolved))
+
+        if not in_root_candidates:
+            raise InputFormatError(
+                f"LaTeX include target {raw_target!r} escapes project root "
+                f"{project_root} (referenced from {resolved})"
+            )
+
+        found = next((cand for cand in in_root_candidates if cand.is_file()), None)
         if found is None:
+            if any(orig.is_symlink() or res.exists() for orig, res in escaped_candidates):
+                raise InputFormatError(
+                    f"LaTeX include target {raw_target!r} escapes project root "
+                    f"{project_root} (referenced from {resolved})"
+                )
             raise InputFormatError(
                 f"Missing LaTeX include target {raw_target!r} (referenced from {resolved})"
             )
@@ -313,11 +355,30 @@ def parse_reviewer_counts(raw: str) -> dict[str, int]:
     return parsed
 
 
+def _extract_reviewer_anchor_token(payload: str) -> str:
+    cleaned = payload.strip()
+    if not cleaned:
+        return ""
+    match = re.match(
+        r"^((?:Reviewer\s*[-_ ]?\s*|R)\d+|\d+)(?=$|[\s:;,\.\(\)\[\]\\])",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        return match.group(1)
+    token_match = re.match(
+        r"^(Reviewer\s+[A-Za-z0-9_-]+|[^\s\\]+)",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return token_match.group(1) if token_match else cleaned
+
+
 def _find_reviewer_anchors(text: str) -> list[tuple[int, int, str]]:
     """Find sorted `(start, end, normalized_reviewer_id)` anchors in response text."""
     anchors: list[tuple[int, int, str]] = []
     for match in REVIEWER_COMMENT_ANCHOR_RE.finditer(text):
-        token = match.group(1).strip()
+        token = _extract_reviewer_anchor_token(match.group(1))
         if not token:
             continue
         anchors.append((match.start(), match.end(), _normalize_reviewer_id(token)))

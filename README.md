@@ -124,6 +124,8 @@ bash ./scripts/install.sh
   - `@modelcontextprotocol/ext-apps`、`@modelcontextprotocol/client`、`@modelcontextprotocol/core`（Apache License 2.0 / MIT 过渡协议）
   - `zod`（MIT License）
   - `@standard-schema/spec`（MIT License）
+  - `content-type`（MIT License）
+  - `@cfworker/json-schema`（MIT License）
 
 ---
 

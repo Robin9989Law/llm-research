@@ -579,6 +579,103 @@ def test_unclosed_macro_brace_fails_loudly(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
+# 6c. V12-01 regressions: comment-safe include expansion & root confinement
+# ---------------------------------------------------------------------------
+
+
+def test_comment_lines_including_reviewer_anchors_do_not_expand_includes(tmp_path: Path):
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    outside = tmp_path / "outside_secret.tex"
+    outside.write_text(
+        "\\ReviewerComment{INJECTED_OUTSIDE_COMMENT}\n"
+        "\\AuthorResponse{INJECTED_OUTSIDE_RESPONSE}\n",
+        encoding="utf-8",
+    )
+
+    clean = project_dir / "main.tex"
+    clean.write_text(
+        "\\begin{document}\n"
+        "% \\input{/etc/hosts}\n"
+        "Our method improves accuracy across all seeds.\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    resp = project_dir / "resp.tex"
+    resp.write_text(
+        "\\begin{document}\n"
+        "% \\input{/etc/hosts}\n"
+        "Intro line\\\\% \\include{../../etc/passwd}\n"
+        "% REVIEWER: 1 \\input{/etc/hosts}\n"
+        "% REVIEWER: 1 \\input{../outside_secret}\n"
+        "\\ReviewerComment{Clarify seed variance.}\n"
+        "\\AuthorResponse{Reported variance across seeds.}\n"
+        "\\RevisedExcerpt{Our method improves accuracy across all seeds.}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+
+    res = _run(
+        "--manuscript", str(clean),
+        "--response", str(resp),
+        "--reviewer-counts", "1:1",
+        "--json",
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    payload = json.loads(res.stdout)
+    assert payload["passed"] is True
+    assert payload["summary"]["n_comments"] == 1
+    assert payload["summary"]["n_responses"] == 1
+    assert payload["summary"]["reviewer_counts"] == {
+        "1": {"comments": 1, "responses": 1},
+    }
+
+
+def test_include_escaping_project_root_fails_with_exit_2(tmp_path: Path):
+    project_dir = tmp_path / "project"
+    sections_dir = project_dir / "sections"
+    sections_dir.mkdir(parents=True)
+
+    outside = tmp_path / "outside.tex"
+    outside.write_text("Leaked outside content.\n", encoding="utf-8")
+    (project_dir / "shared.tex").write_text("Shared inside root.\n", encoding="utf-8")
+
+    resp = project_dir / "resp.tex"
+    resp.write_text(
+        "\\ReviewerComment{C1}\\AuthorResponse{R1}\\RevisedExcerpt{Shared inside root.}\n",
+        encoding="utf-8",
+    )
+
+    # Legitimate relative '..' that stays inside project_dir must still succeed
+    (sections_dir / "sub_ok.tex").write_text("\\input{../shared}\n", encoding="utf-8")
+    main_ok = project_dir / "main_ok.tex"
+    main_ok.write_text("\\begin{document}\\input{sections/sub_ok}\\end{document}\n", encoding="utf-8")
+    ok_res = _run("--manuscript", str(main_ok), "--response", str(resp), "--json")
+    assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
+
+    # Absolute path, '../../etc/passwd', relative '../outside', nested escape, and symlink escape
+    (sections_dir / "sub_escape.tex").write_text("\\include{../../outside}\n", encoding="utf-8")
+    symlink_target = project_dir / "symlink_outside.tex"
+    symlink_target.symlink_to(outside)
+
+    escape_cases = [
+        ("abs_hosts", "\\begin{document}\\input{/etc/hosts}\\end{document}\n"),
+        ("rel_etc_passwd", "\\begin{document}\\include{../../etc/passwd}\\end{document}\n"),
+        ("rel_outside", "\\begin{document}\\input{../outside}\\end{document}\n"),
+        ("nested_escape", "\\begin{document}\\input{sections/sub_escape}\\end{document}\n"),
+        ("symlink_escape", "\\begin{document}\\input{symlink_outside}\\end{document}\n"),
+    ]
+    for name, content in escape_cases:
+        bad_main = project_dir / f"main_{name}.tex"
+        bad_main.write_text(content, encoding="utf-8")
+        res = _run("--manuscript", str(bad_main), "--response", str(resp), "--json")
+        assert res.returncode == 2, f"{name}: expected exit 2, got {res.returncode}: {res.stdout}"
+        payload = json.loads(res.stdout)
+        assert payload["passed"] is False
+        assert "escapes" in payload["error"].lower()
+
+
+# ---------------------------------------------------------------------------
 # 7. Skill governance, templates & hygiene checks
 # ---------------------------------------------------------------------------
 

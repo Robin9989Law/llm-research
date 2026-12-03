@@ -16,12 +16,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from dashboard.audit_runner import AuditValidationError, run_cpu_audit  # noqa: E402
+from dashboard.audit_runner import AuditValidationError, _append_audit_history, run_cpu_audit  # noqa: E402
 from dashboard.collector import (  # noqa: E402
     ProjectRootError,
     collect_dashboard_data,
     ensure_within_root,
+    format_dashboard_summary_lines,
     parse_anomaly_log_text,
+    validate_project_root,
     workspace_hash,
 )
 
@@ -81,7 +83,7 @@ def test_mcp_config_and_live_stdio_ndjson_handshake(tmp_path: Path):
         "mcpServers": {
             "dashboard": {
                 "command": "python3",
-                "args": ["-u", "${PLUGIN_ROOT}/dashboard/server.py", "--data-dir", "${PLUGIN_DATA}"],
+                "args": ["-u", "-B", "${PLUGIN_ROOT}/dashboard/server.py", "--data-dir", "${PLUGIN_DATA}"],
             }
         }
     }
@@ -916,3 +918,465 @@ def test_frontend_bundle_static_safety_when_present():
     urls = re.findall(r"https?://[^\s\"'<>`\\)]+", text)
     unexpected = [u for u in urls if not ALLOWED_BUNDLE_URL_RE.match(u)]
     assert not unexpected, f"Unexpected external URLs in bundle: {unexpected}"
+
+
+# ---------------------------------------------------------------------------
+# Group 8: V12 Security & Functionality Regression Tests (V12-01..V12-07)
+# ---------------------------------------------------------------------------
+
+
+def test_v12_security_redlines_and_subcommand_caching_via_mcp(tmp_path: Path):
+    proj = tmp_path / "v12_ws"
+    proj.mkdir()
+    data_dir = tmp_path / "v12_pdata"
+
+    # Workspace fixtures
+    (proj / "data").mkdir()
+    (proj / "data" / "holdout_eval.jsonl").write_text('{"id":"h1","answer":"CANARY_HOLDOUT"}\n', encoding="utf-8")
+    (proj / "data" / "eval_v2_custom.jsonl").write_text('{"id":"c1","answer":"CANARY_CUSTOM_SEALED"}\n', encoding="utf-8")
+    (proj / "holdout.jsonl").write_text('{"id":"h2","answer":"CANARY_HOLD"}\n', encoding="utf-8")
+
+    ledger_dir = proj / ".research"
+    ledger_dir.mkdir()
+    (ledger_dir / "holdout_access.jsonl").write_text(
+        json.dumps(
+            {
+                "dataset_sha256": "e" * 64,
+                "split": "eval_v2_custom",
+                "run_kind": "confirm",
+                "timestamp": "2026-12-03T10:00:00+00:00",
+                "note": "custom sealed split",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Sensitive .envrc & .env_local MUST be skipped by collector
+    (proj / ".envrc").write_text("export SECRET=CANARY_ENVRC\n[AUTHOR_INPUT_NEEDED: envrc]", encoding="utf-8")
+    (proj / ".env_local").write_text("SECRET=CANARY_ENV_LOCAL\n[AUTHOR_INPUT_NEEDED: env_local]", encoding="utf-8")
+
+    # LaTeX fixtures
+    (proj / "shared.tex").write_text("\\section{Shared}\nAccuracy is 88.5\\%.\n", encoding="utf-8")
+    (proj / "sub").mkdir()
+    (proj / "sub" / "child.tex").write_text("\\input{../shared.tex}\nAccuracy is 88.5\\%.\n", encoding="utf-8")
+    (proj / "comment_escape.tex").write_text("% REVIEWER: 1 \\input{/etc/hosts}\n\\section{Clean}\n", encoding="utf-8")
+    (proj / "holdout_include.tex").write_text(
+        "\\RevisedExcerpt{\\input{data/holdout_eval.jsonl}}\n",
+        encoding="utf-8",
+    )
+    (proj / "main.tex").write_text(
+        "\\section{Results}\nAccuracy is 88.5.\n\\cite{doe2025}\n",
+        encoding="utf-8",
+    )
+    (proj / "refs.bib").write_text(
+        "@article{doe2025,\n  title={V12 Demo},\n  author={Doe},\n  year={2025},\n  doi={10.1000/v12}\n}\n",
+        encoding="utf-8",
+    )
+    (proj / "fig1.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="60mm" viewBox="0 0 120 60">'
+        '<text x="10" y="20" font-size="8pt">Hello</text></svg>\n',
+        encoding="utf-8",
+    )
+
+    # Collector skips .envrc / .env_local cleanly
+    collected = collect_dashboard_data(project_root=str(proj), data_dir=data_dir)
+    dumped = json.dumps(collected, ensure_ascii=False)
+    assert "CANARY_ENVRC" not in dumped
+    assert "CANARY_ENV_LOCAL" not in dumped
+    assert collected["snapshot"]["cards"]["audits"]["author_needed_count"] == 0
+
+    # V12-07: symlink in data_dir/projects rejected cleanly by _append_audit_history
+    sym_data_dir = tmp_path / "sym_pdata"
+    sym_data_dir.mkdir()
+    outside_dir = tmp_path / "outside_target"
+    outside_dir.mkdir()
+    (sym_data_dir / "projects").symlink_to(outside_dir)
+    with pytest.raises(OSError, match="symlink"):
+        _append_audit_history(sym_data_dir, proj.resolve(), {"auditor": "audit_dataset", "status": "pass"})
+
+    # Live MCP stdio checks for isError: true & green paths
+    fallback_html = tmp_path / "v12_stub.html"
+    fallback_html.write_text("<html></html>", encoding="utf-8")
+    proc = _start_server(tmp_path, html_path=fallback_html)
+    try:
+        _rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        _send_raw(proc, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+        def _call_audit(req_id: int, auditor: str, subcommand: str | None, target_args: dict[str, Any]) -> dict[str, Any]:
+            args: dict[str, Any] = {
+                "project_root": str(proj),
+                "auditor": auditor,
+                "target_args": target_args,
+            }
+            if subcommand is not None:
+                args["subcommand"] = subcommand
+            return _rpc(
+                proc,
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "tools/call",
+                    "params": {"name": "app_run_cpu_audit", "arguments": args},
+                },
+            )
+
+        # V12-01: % REVIEWER: 1 \input{/etc/hosts} rejected cleanly (isError: true)
+        r1 = _call_audit(2, "audit_rebuttal", None, {"response": "comment_escape.tex", "manuscript": "main.tex"})
+        assert r1["result"].get("isError") is True
+
+        # V12-01 + V12-02: \RevisedExcerpt{\input{data/holdout_eval.jsonl}} rejected cleanly (isError: true)
+        r2 = _call_audit(3, "audit_rebuttal", None, {"response": "holdout_include.tex", "manuscript": "main.tex"})
+        assert r2["result"].get("isError") is True
+
+        # V12-02: custom sealed split data/eval_v2_custom.jsonl via audit_paper claim-hygiene rejected (isError: true)
+        r3 = _call_audit(4, "audit_paper", "claim-hygiene", {"files": ["data/eval_v2_custom.jsonl"]})
+        assert r3["result"].get("isError") is True
+
+        # V12-02: audit_dataset --holdout-ledger holdout.jsonl rejected cleanly (isError: true)
+        r4 = _call_audit(5, "audit_dataset", None, {"check-holdout": True, "holdout-ledger": "holdout.jsonl"})
+        assert r4["result"].get("isError") is True
+
+        # Non-blocking: audit_stats mcnemar --alpha bad -> clean isError: true
+        r5 = _call_audit(6, "audit_stats", "mcnemar", {"b01": 10, "b10": 2, "alpha": "bad"})
+        assert r5["result"].get("isError") is True
+
+        # V12-01: valid relative sub/child.tex calling \input{../shared.tex} inside project_root ALLOWED
+        r6 = _call_audit(7, "audit_paper", "consistency-sweep", {"files": ["sub/child.tex"]})
+        assert r6["result"].get("isError") is not True
+        assert r6["result"]["structuredContent"]["ok"] is True
+
+        # V12-06: run audit_paper bib-check and svg-layout-check as well -> all 3 cached independently
+        r7 = _call_audit(8, "audit_paper", "bib-check", {"bib": "refs.bib", "tex-files": ["main.tex"]})
+        assert r7["result"].get("isError") is not True
+        assert r7["result"]["structuredContent"]["ok"] is True
+
+        r7b = _call_audit(81, "audit_paper", "svg-layout-check", {"svg-files": ["fig1.svg"]})
+        assert r7b["result"].get("isError") is not True
+        assert r7b["result"]["structuredContent"]["ok"] is True
+
+        # V12-02 across audit_paper_card & audit_stats on custom sealed split
+        r3b = _call_audit(41, "audit_paper_card", None, {"note": "data/eval_v2_custom.jsonl", "mode": "source-limited"})
+        assert r3b["result"].get("isError") is True
+        r3c = _call_audit(42, "audit_stats", "mcnemar", {"input": "data/eval_v2_custom.jsonl"})
+        assert r3c["result"].get("isError") is True
+
+        # V12-03: audit_dataset check_holdout without explicit sha256 runs cleanly (both with and without ledger)
+        r8 = _call_audit(9, "audit_dataset", None, {"check_holdout": True})
+        assert r8["result"].get("isError") is not True
+        sc8 = r8["result"]["structuredContent"]
+        assert sc8["ok"] is True
+        assert sc8["report"]["holdout"]["status"] == "CLEAN"
+
+        empty_ledger_ws = tmp_path / "no_ledger_ws"
+        empty_ledger_ws.mkdir()
+        r8b = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 91,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(empty_ledger_ws),
+                        "auditor": "audit_dataset",
+                        "target_args": {"check_holdout": True},
+                    },
+                },
+            },
+        )
+        assert r8b["result"].get("isError") is not True
+        assert r8b["result"]["structuredContent"]["ok"] is True
+        assert r8b["result"]["structuredContent"]["report"]["holdout"]["status"] == "CLEAN"
+
+        # Verify V12-06 details + redline_grid + timeline via app_get_dashboard_details
+        det = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "app_get_dashboard_details", "arguments": {"project_root": str(proj), "tab": "audits"}},
+            },
+        )
+        assert det["result"].get("isError") is not True
+        sc_det = det["result"]["structuredContent"]
+        audit_reports = sc_det["details"]["audit_reports"]
+        assert "audit_paper__bib-check" in audit_reports
+        assert "audit_paper__consistency-sweep" in audit_reports
+        assert "audit_paper__svg-layout-check" in audit_reports
+        assert "audit_dataset" in audit_reports
+
+        grid = {cell["key"]: cell for cell in sc_det["snapshot"]["matrix"]["redline_grid"]}
+        assert grid["bib_doi"]["status"] != "unrun"
+        assert grid["figure_svg"]["status"] != "unrun"
+        assert grid["consistency"]["status"] != "unrun"
+        assert grid["data_isolation"]["status"] == "pass"
+
+        tl_labels = {item.get("label") for item in sc_det["snapshot"]["timeline"]}
+        assert "audit_paper:bib-check" in tl_labels
+        assert "audit_paper:consistency-sweep" in tl_labels
+        assert "audit_paper:svg-layout-check" in tl_labels
+
+        summary_text = format_dashboard_summary_lines(sc_det["snapshot"])
+        assert "份 / 违规失败" in summary_text and "份 / 提醒" in summary_text
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+        proc.wait(timeout=5)
+
+
+def test_v12_tmp_and_private_tmp_root_handling():
+    # macOS /tmp -> /private/tmp: bare temp roots are blacklisted, concrete subdirs are allowed
+    with pytest.raises(ProjectRootError):
+        validate_project_root("/private")
+    with pytest.raises(ProjectRootError):
+        validate_project_root("/tmp")
+    with pytest.raises(ProjectRootError):
+        validate_project_root("/private/tmp")
+
+
+def test_frontend_backend_contract_parity(tmp_path: Path):
+    """Static + live MCP stdio contract parity across V12-03, V12-04, V12-05."""
+    main_ts_path = REPO_ROOT / "dashboard" / "src" / "main.ts"
+    main_ts = main_ts_path.read_text(encoding="utf-8")
+
+    # 1. Static check: ZERO removed stale field names or fallbacks in main.ts
+    stale_patterns = [
+        (r"\breusable_items\b", "reusable_items"),
+        (r"\bstale_items\b", "stale_items"),
+        (r"\bpassed_runs\b", "passed_runs"),
+        (r"\btotal_runs\b", "total_runs"),
+        (r"(?<!-)\bsparkline\b(?!-)", "sparkline"),
+        (r"""['"]script['"]""", '"script"'),
+        (r"\.script\b", ".script"),
+        (r"\bauthor_needed\b", "author_needed"),
+        (r"""['"]audit\.py['"]""", "audit.py"),
+    ]
+    for pat, label in stale_patterns:
+        assert not re.search(pat, main_ts), f"Stale contract identifier {label!r} still present in main.ts"
+
+    # 2. Static check: exact backend contract identifiers MUST appear in main.ts
+    required_patterns = [
+        r"""auditor\s*:\s*['"]audit_dataset['"]""",
+        r"\btarget_args\b",
+        r"\bcheck_holdout\s*:\s*true\b",
+        r"\breusable_count\b",
+        r"\binvalidated_count\b",
+        r"\bpassed_count\b",
+        r"\btotal_reports\b",
+        r"\bfailed_count\b",
+        r"\bwarning_count\b",
+        r"\bauthor_needed_count\b",
+        r"\bholdout_status\b",
+        r"\bactive_tab\b",
+        r"\bdetails\b",
+        r"\bprecompute_entries\b",
+        r"\baudit_reports\b",
+        r"\bauthor_needed_items\b",
+    ]
+    for pat in required_patterns:
+        assert re.search(pat, main_ts), f"Expected backend contract pattern {pat!r} missing from main.ts"
+
+    # 3. Live stdio server.py round-trip verifying every field consumed by main.ts
+    proj = tmp_path / "parity_ws"
+    proj.mkdir()
+    (proj / "research_plan.md").write_text("# Plan\n", encoding="utf-8")
+    (proj / "anomaly_log.md").write_text(
+        "[ANOMALY LOG]\n"
+        "- timestamp: `2026-12-03 18:00`\n"
+        "- step_or_arm: `parity / arm_a`\n"
+        "- symptom: `OOM at batch 32`\n"
+        "- vram_or_exit_code: `exit=137`\n"
+        "- suspected_cause: `long prompt`\n"
+        "- action_taken: `halved batch`\n"
+        "- invalidated_outputs: `runs/old/`\n",
+        encoding="utf-8",
+    )
+    (proj / "dev.jsonl").write_text('{"id":"1","question":"q","answer":"A"}\n', encoding="utf-8")
+    (proj / "main.tex").write_text("\\section{Intro}\n[AUTHOR_INPUT_NEEDED: fill url]\n", encoding="utf-8")
+
+    pc_dir = proj / "precompute" / "arm_a"
+    pc_dir.mkdir(parents=True)
+    (pc_dir / "raw_generations.jsonl").write_text('{"id":"1","text":"x"}\n', encoding="utf-8")
+    (pc_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "entries": [
+                    {
+                        "arm": "arm_a",
+                        "shard": "shard_0",
+                        "artifact_path": "precompute/arm_a/raw_generations.jsonl",
+                        "input_fingerprint": "a" * 64,
+                        "expected_fingerprint": "a" * 64,
+                    },
+                    {
+                        "arm": "arm_a",
+                        "shard": "shard_1",
+                        "artifact_path": "precompute/arm_a/raw_generations.jsonl",
+                        "input_fingerprint": "b" * 64,
+                        "expected_fingerprint": "c" * 64,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ledger_dir = proj / ".research"
+    ledger_dir.mkdir()
+    (ledger_dir / "holdout_access.jsonl").write_text(
+        json.dumps(
+            {
+                "dataset_sha256": "f" * 64,
+                "split": "holdout",
+                "run_kind": "confirm",
+                "timestamp": "2026-12-03T12:00:00+00:00",
+                "note": "parity confirm",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    proc = _start_server(tmp_path)
+    try:
+        _rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        _send_raw(proc, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+        # Exact payload sent by main.ts runHoldoutCheck()
+        audit_res = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "app_run_cpu_audit",
+                    "arguments": {
+                        "project_root": str(proj),
+                        "auditor": "audit_dataset",
+                        "target_args": {"check_holdout": True},
+                    },
+                },
+            },
+        )
+        assert audit_res["result"].get("isError") is not True
+        asc = audit_res["result"]["structuredContent"]
+        assert asc["ok"] is True
+        assert asc["auditor"] == "audit_dataset"
+        assert asc["subcommand"] is None
+        assert asc["returncode"] == 0
+        assert isinstance(asc["timestamp"], str) and asc["timestamp"]
+        assert isinstance(asc["report"], dict)
+        assert isinstance(asc["cached_path"], str) and asc["cached_path"]
+
+        # open_research_dashboard snapshot contract
+        open_res = _rpc(
+            proc,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "open_research_dashboard",
+                    "arguments": {"project_root": str(proj), "tab": "overview"},
+                },
+            },
+        )
+        assert open_res["result"].get("isError") is not True
+        snap = open_res["result"]["structuredContent"]
+        assert snap["bound"] is True
+        assert snap["active_tab"] == "overview"
+
+        st_card = snap["cards"]["stage"]
+        assert isinstance(st_card["trend"], list) and len(st_card["trend"]) == 4
+        assert isinstance(st_card["current_stage"], str)
+        assert isinstance(st_card["label"], str)
+        assert isinstance(st_card["open_redlines"], int)
+        assert isinstance(st_card["milestones_done"], int)
+        assert isinstance(st_card["milestones_total"], int)
+        assert isinstance(st_card["steps"], list) and len(st_card["steps"]) == 4
+
+        pc_card = snap["cards"]["precompute"]
+        assert pc_card["reusable_count"] == 1
+        assert pc_card["invalidated_count"] == 1
+        assert isinstance(pc_card["missing_count"], int)
+        assert isinstance(pc_card["locked_count"], int)
+
+        au_card = snap["cards"]["audits"]
+        assert au_card["total_reports"] >= 1
+        assert au_card["passed_count"] >= 1
+        assert isinstance(au_card["failed_count"], int)
+        assert isinstance(au_card["warning_count"], int)
+        assert au_card["author_needed_count"] == 1
+        assert au_card["holdout_status"] == "CLEAN"
+
+        pc_matrix = snap["matrix"]["precompute_arms"]
+        assert isinstance(pc_matrix, list) and len(pc_matrix) >= 2
+        for entry in pc_matrix:
+            assert set(["arm", "shard", "status", "input_fingerprint", "line_count", "size_bytes"]).issubset(entry)
+
+        red_grid = snap["matrix"]["redline_grid"]
+        assert isinstance(red_grid, list) and len(red_grid) == 7
+        for tile in red_grid:
+            assert set(["key", "label", "status", "detail"]).issubset(tile)
+
+        tl = snap["timeline"]
+        assert isinstance(tl, list) and len(tl) >= 1
+        assert all(
+            isinstance(ev.get("auditor"), str)
+            and isinstance(ev.get("label"), str)
+            and isinstance(ev.get("status"), str)
+            and isinstance(ev.get("returncode"), int)
+            for ev in tl
+        )
+
+        # app_get_dashboard_details across all 5 tabs
+        for idx, tab in enumerate(("overview", "stages", "precompute", "audits", "anomalies"), start=10):
+            det_res = _rpc(
+                proc,
+                {
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "app_get_dashboard_details",
+                        "arguments": {"project_root": str(proj), "tab": tab},
+                    },
+                },
+            )
+            assert det_res["result"].get("isError") is not True
+            env = det_res["result"]["structuredContent"]
+            assert env["bound"] is True
+            assert env["tab"] == tab
+            assert isinstance(env["snapshot"], dict) and env["snapshot"]["active_tab"] == tab
+            det = env["details"]
+            assert isinstance(det, dict)
+            assert isinstance(det["stages"], list) and len(det["stages"]) == 4
+            assert isinstance(det["precompute_entries"], list) and len(det["precompute_entries"]) >= 2
+            assert isinstance(det["audit_reports"], dict) and "audit_dataset" in det["audit_reports"]
+            assert isinstance(det["author_needed_items"], list) and len(det["author_needed_items"]) == 1
+            assert set(["file", "line", "kind", "snippet"]).issubset(det["author_needed_items"][0])
+            assert isinstance(det["anomalies"], list) and len(det["anomalies"]) == 1
+            assert set(
+                [
+                    "timestamp",
+                    "step_or_arm",
+                    "symptom",
+                    "vram_or_exit_code",
+                    "suspected_cause",
+                    "action_taken",
+                    "invalidated_outputs",
+                    "source_file",
+                ]
+            ).issubset(det["anomalies"][0])
+            assert isinstance(det["holdout"], dict)
+            assert set(["status", "ledger_path", "entries_count", "sealed_splits"]).issubset(det["holdout"])
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+        proc.wait(timeout=5)
+
+

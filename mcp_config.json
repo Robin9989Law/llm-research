@@ -2,7 +2,7 @@
   "mcpServers": {
     "dashboard": {
       "command": "python3",
-      "args": ["-u", "${PLUGIN_ROOT}/dashboard/server.py", "--data-dir", "${PLUGIN_DATA}"]
+      "args": ["-u", "-B", "${PLUGIN_ROOT}/dashboard/server.py", "--data-dir", "${PLUGIN_DATA}"]
     }
   }
 }

@@ -10,246 +10,193 @@ type TabKey = 'overview' | 'stages' | 'precompute' | 'audits' | 'anomalies';
 type MatrixViewKey = 'precompute' | 'redline';
 
 interface KnownProjectItem {
-  path?: string;
-  project_root?: string;
   name?: string;
-  label?: string;
+  project_root?: string;
+  last_seen?: string;
 }
 
 interface StageMilestone {
   id?: string;
-  key?: string;
   label?: string;
-  name?: string;
-  title?: string;
-  status?: string;
   artifact_hint?: string;
-  evidence?: string | string[];
+  status?: string;
+  evidence?: string;
 }
 
 interface StageStep {
-  id?: string | number;
+  id?: string;
   step?: number;
+  step_id?: string;
   label?: string;
   name?: string;
-  title?: string;
   status?: string;
-  status_label?: string;
-  done?: boolean;
-  active?: boolean;
-  gate?: string;
-  evidence?: string[];
-  files?: string[];
   signals?: string[];
-  note?: string;
-  reason?: string;
   milestones?: StageMilestone[];
 }
 
-interface ShardItem {
-  id?: string;
-  shard?: string;
-  name?: string;
-  status?: string;
-  fingerprint?: string;
+interface PrecomputeFlatItem {
+  arm: string;
+  shard: string;
+  status: string;
   input_fingerprint?: string;
-  template_sha?: string;
-  model_sha?: string;
+  artifact_path?: string;
+  manifest_path?: string;
+  size_bytes?: number | null;
+  mtime?: string | null;
+  line_count?: number | null;
   reason?: string;
-  invalidation_reason?: string;
-  rows?: number;
-  mtime?: string;
-  size_bytes?: number;
-  path?: string;
-}
-
-interface PrecomputeArm {
-  arm?: string;
-  name?: string;
-  label?: string;
-  shards?: ShardItem[];
-  cells?: ShardItem[];
 }
 
 interface RedlineTile {
-  id?: string;
   key?: string;
+  id?: string;
   label?: string;
-  name?: string;
   status?: string;
-  count?: number;
-  violations?: number;
-  warnings?: number;
   detail?: string;
-  summary?: string;
 }
 
-interface TimelineRun {
-  status?: string;
+interface TimelineEvent {
   timestamp?: string;
-  date?: string;
-  violations?: number;
-  warnings?: number;
-  returncode?: number;
-  summary?: string;
-}
-
-interface TimelineRow {
-  script?: string;
-  name?: string;
+  auditor?: string;
+  subcommand?: string | null;
   label?: string;
-  runs?: TimelineRun[];
-  squares?: TimelineRun[];
-  pass_rate?: number;
-  pass_pct?: number;
+  status?: string;
+  passed?: boolean | null;
+  returncode?: number;
+  violations_count?: number;
+  warnings_count?: number;
 }
 
-interface AuditFinding {
-  script?: string;
-  severity?: string;
-  level?: string;
-  code?: string;
-  message?: string;
-  detail?: string;
+interface AuthorNeededItem {
   file?: string;
   line?: number;
+  kind?: string;
+  snippet?: string;
 }
 
-interface AuditRunRecord {
-  script?: string;
-  status?: string;
+interface StoredAuditRecord {
+  ok?: boolean;
+  auditor?: string;
+  subcommand?: string | null;
   returncode?: number;
   timestamp?: string;
-  violations?: number;
-  warnings?: number;
-  author_needed?: number;
-  summary?: string;
+  project_root?: string;
+  source?: string;
+  report?: Record<string, unknown> | null;
+  error?: string;
+}
+
+interface HoldoutRecentEntry {
+  dataset_sha256_prefix?: string;
+  split?: string;
+  run_kind?: string;
+  timestamp?: string;
+  note?: string;
+}
+
+interface HoldoutInfo {
+  status?: string;
+  ledger_path?: string;
+  entries_count?: number;
+  sealed_splits?: string[];
+  contaminated_hashes?: string[];
+  recent_entries?: HoldoutRecentEntry[];
 }
 
 interface AnomalyRecord {
-  id?: string;
-  timestamp?: string;
-  date?: string;
   format?: string;
+  source_file?: string;
+  timestamp?: string;
+  step_or_arm?: string;
   anomaly_type?: string;
-  type?: string;
   severity?: string;
   status?: string;
-  title?: string;
-  phenomenon?: string;
-  description?: string;
+  symptom?: string;
+  vram_or_exit_code?: string;
+  suspected_cause?: string;
+  action_taken?: string;
   impact?: string;
-  action?: string;
-  resolution?: string;
-  source?: string;
+  invalidated_outputs?: string;
+  notes?: string;
 }
 
 interface DashboardOverview {
   bound?: boolean;
-  project_root?: string;
+  project_root?: string | null;
   project_name?: string;
-  known_projects?: Array<string | KnownProjectItem>;
-  tab?: TabKey;
+  active_tab?: TabKey;
   updated_at?: string;
   message?: string;
+  known_projects?: Array<string | KnownProjectItem>;
   cards?: {
     stage?: {
-      label?: string;
-      current_stage?: string | number;
+      current_stage?: string;
       current_label?: string;
-      step_index?: number;
+      label?: string;
+      active_count?: number;
+      done_count?: number;
+      total_stages?: number;
       open_redlines?: number;
-      redlines_count?: number;
+      trend?: number[];
       milestones_done?: number;
       milestones_total?: number;
       steps?: StageStep[];
       stages_summary?: StageStep[];
-      sparkline?: number[];
-      series?: number[];
-      subtitle?: string;
     };
     precompute?: {
-      reusable_items?: number;
-      stale_items?: number;
-      missing_items?: number;
-      locked_items?: number;
-      holdout_status?: string;
-      holdout_label?: string;
-      sparkline?: number[];
-      series?: number[];
-      saved_note?: string;
+      total_entries?: number;
+      reusable_count?: number;
+      invalidated_count?: number;
+      missing_count?: number;
+      locked_count?: number;
     };
     audits?: {
-      passed_runs?: number;
-      total_runs?: number;
-      violations?: number;
-      warnings?: number;
-      author_needed?: number;
-      pass_rate?: number;
-      sparkline?: number[];
-      series?: number[];
+      total_reports?: number;
+      passed_count?: number;
+      failed_count?: number;
+      warning_count?: number;
+      author_needed_count?: number;
+      holdout_status?: string;
     };
   };
   matrix?: {
-    precompute_arms?: PrecomputeArm[];
+    precompute_arms?: PrecomputeFlatItem[];
     redline_grid?: RedlineTile[];
   };
-  timeline?: TimelineRow[];
-  stages?: StageStep[];
-  anomalies?: AnomalyRecord[];
+  timeline?: TimelineEvent[];
+  anomalies_count?: number;
 }
 
-interface DetailPayloads {
-  stages?: {
-    stages?: StageStep[];
-    steps?: StageStep[];
-    evidence_files?: string[];
-    summary?: string;
-  };
-  precompute?: {
-    holdout?: {
-      status?: string;
-      ledger_path?: string;
-      sealed_splits?: string[];
-      contamination_events?: number;
-      summary?: string;
-    };
-    items?: Array<ShardItem & { arm?: string }>;
-    manifests?: Array<ShardItem & { arm?: string }>;
-    entries?: Array<ShardItem & { arm?: string }>;
-  };
-  audits?: {
-    summary?: {
-      passed_runs?: number;
-      total_runs?: number;
-      violations?: number;
-      warnings?: number;
-      author_needed?: number;
-    };
-    findings?: AuditFinding[];
-    violations?: AuditFinding[];
-    warnings?: AuditFinding[];
-    author_needed_items?: AuditFinding[];
-    runs?: AuditRunRecord[];
-  };
-  anomalies?: {
-    anomalies?: AnomalyRecord[];
-    records?: AnomalyRecord[];
-    items?: AnomalyRecord[];
-  };
+interface DetailsBundle {
+  stages?: StageStep[];
+  precompute_entries?: PrecomputeFlatItem[];
+  audit_reports?: Record<string, StoredAuditRecord>;
+  author_needed_items?: AuthorNeededItem[];
+  anomalies?: AnomalyRecord[];
+  holdout?: HoldoutInfo;
+}
+
+interface DetailsEnvelope {
+  bound?: boolean;
+  tab?: TabKey;
+  snapshot?: DashboardOverview;
+  details?: DetailsBundle;
 }
 
 interface CpuAuditResult {
-  script?: string;
+  ok?: boolean;
+  auditor?: string;
+  subcommand?: string | null;
   returncode?: number;
-  status?: string;
-  summary?: string;
-  violations?: number;
-  warnings?: number;
-  author_needed?: number;
-  findings?: AuditFinding[];
-  parsed?: Record<string, unknown>;
-  message?: string;
+  timestamp?: string;
+  project_root?: string;
+  report?: Record<string, unknown> | null;
+  stdout_truncated?: boolean;
+  stderr_truncated?: boolean;
+  cached_path?: string;
+  cached_at?: string;
+  error?: string;
+  stderr?: string;
 }
 
 const TAB_ITEMS: Array<{ key: TabKey; label: string }> = [
@@ -261,35 +208,36 @@ const TAB_ITEMS: Array<{ key: TabKey; label: string }> = [
 ];
 
 const DEFAULT_STAGE_STEPS: StageStep[] = [
-  { step: 1, label: '1 立题查新', status: 'pending' },
-  { step: 2, label: '2 跑卡实验', status: 'pending' },
-  { step: 3, label: '3 写 .tex 稿', status: 'pending' },
-  { step: 4, label: '4 模拟审稿', status: 'pending' },
+  { id: '1_novelty', step: 1, label: '1 立题查新', status: 'pending' },
+  { id: '2_experiment', step: 2, label: '2 跑卡实验', status: 'pending' },
+  { id: '3_writing', step: 3, label: '3 写 .tex 稿', status: 'pending' },
+  { id: '4_review', step: 4, label: '4 模拟审稿', status: 'pending' },
 ];
 
 const DEFAULT_REDLINE_TILES: RedlineTile[] = [
-  { key: 'isolation', label: '数据隔离', status: 'unknown' },
-  { key: 'power', label: '统计功效', status: 'unknown' },
-  { key: 'doi', label: '引用/DOI', status: 'unknown' },
-  { key: 'svg', label: '图字号/SVG', status: 'unknown' },
-  { key: 'consistency', label: '数字一致性', status: 'unknown' },
-  { key: 'paper_card', label: '精读卡', status: 'unknown' },
-  { key: 'rebuttal', label: 'Rebuttal', status: 'unknown' },
+  { key: 'data_isolation', label: '数据隔离', status: 'unrun', detail: '未运行' },
+  { key: 'stats_power', label: '统计功效', status: 'unrun', detail: '未运行' },
+  { key: 'bib_doi', label: '引用/DOI', status: 'unrun', detail: '未运行' },
+  { key: 'figure_svg', label: '图字号/SVG', status: 'unrun', detail: '未运行' },
+  { key: 'consistency', label: '数字一致性', status: 'unrun', detail: '未运行' },
+  { key: 'paper_card', label: '精读卡', status: 'unrun', detail: '未运行' },
+  { key: 'rebuttal', label: 'Rebuttal', status: 'unrun', detail: '未运行' },
 ];
 
-const DEFAULT_TIMELINE_SCRIPTS = [
-  'audit_dataset.py',
-  'audit_stats.py',
-  'audit_paper.py',
-  'audit_paper_card.py',
-  'audit_rebuttal.py',
+const DEFAULT_TIMELINE_AUDITORS = [
+  'audit_dataset',
+  'audit_stats',
+  'audit_paper',
+  'audit_paper_card',
+  'audit_rebuttal',
 ];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const state: {
   overview: DashboardOverview | null;
-  details: DetailPayloads;
+  details: DetailsBundle;
+  loadedTabs: Partial<Record<TabKey, boolean>>;
   activeTab: TabKey;
   matrixView: MatrixViewKey;
   inspectorText: string;
@@ -302,6 +250,7 @@ const state: {
 } = {
   overview: null,
   details: {},
+  loadedTabs: {},
   activeTab: 'overview',
   matrixView: 'precompute',
   inspectorText: '悬停或点击上方任意方格，查看指纹、状态或异常详情。',
@@ -443,7 +392,7 @@ function createCardIconSvg(kind: 'stage' | 'gpu' | 'audit'): SVGSVGElement {
 }
 
 function createSparklineSvg(values: number[] | undefined, color: string, uid: string): SVGSVGElement {
-  const pts = values && values.length >= 2 ? values : [0, 0, 0, 0, 0, 0];
+  const pts = values && values.length >= 2 ? values : [0, 0, 0, 0];
   const w = 220;
   const h = 36;
   const pad = 3;
@@ -509,6 +458,28 @@ function extractPayload<T extends object>(result: unknown): T | null {
   return null;
 }
 
+function unwrapDashboardPayload(raw: unknown): {
+  snapshot: DashboardOverview | null;
+  details: DetailsBundle | null;
+  tab: TabKey | null;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { snapshot: null, details: null, tab: null };
+  }
+  const rec = raw as DetailsEnvelope & DashboardOverview;
+  const snapshot =
+    rec.snapshot && typeof rec.snapshot === 'object'
+      ? rec.snapshot
+      : typeof rec.bound === 'boolean' || rec.cards
+        ? (rec as DashboardOverview)
+        : null;
+  const details = rec.details && typeof rec.details === 'object' ? rec.details : null;
+  const rawTab = rec.tab || snapshot?.active_tab;
+  const tab =
+    typeof rawTab === 'string' && TAB_ITEMS.some((t) => t.key === rawTab) ? (rawTab as TabKey) : null;
+  return { snapshot, details, tab };
+}
+
 function extractErrorText(result: unknown): string {
   if (!result || typeof result !== 'object') return '工具调用返回未知错误。';
   const rec = result as Record<string, unknown>;
@@ -535,9 +506,9 @@ function normalizeKnownProjects(
       const seg = item.split('/').filter(Boolean).pop() || item;
       out.push({ path: item, label: `${seg} (${item})` });
     } else if (item && typeof item === 'object') {
-      const p = item.project_root || item.path || '';
+      const p = item.project_root || '';
       if (p) {
-        const name = item.label || item.name || p.split('/').filter(Boolean).pop() || p;
+        const name = item.name || p.split('/').filter(Boolean).pop() || p;
         out.push({ path: p, label: `${name} (${p})` });
       }
     }
@@ -557,7 +528,6 @@ const STATUS_LABEL_WORDS = new Set([
 ]);
 
 function getStageTitle(st: StageStep, idx: number): string {
-  if (st.title && !STATUS_LABEL_WORDS.has(st.title.trim())) return st.title;
   if (st.name && !STATUS_LABEL_WORDS.has(st.name.trim())) return st.name;
   if (st.label && !STATUS_LABEL_WORDS.has(st.label.trim())) return st.label;
   return DEFAULT_STAGE_STEPS[idx]?.label || `阶段 ${idx + 1}`;
@@ -565,22 +535,12 @@ function getStageTitle(st: StageStep, idx: number): string {
 
 function mapStageStatus(
   st: StageStep,
-  idx: number,
-  activeIdx = 0,
 ): { cls: string; text: string; key: 'done' | 'active' | 'fail' | 'pending' } {
   const s = (st.status || '').toLowerCase();
-  if (st.done || s === 'done' || s === 'completed' || s === 'pass' || s === 'passed') {
+  if (s === 'done' || s === 'completed' || s === 'pass' || s === 'passed') {
     return { cls: 'ok', text: '已完成', key: 'done' };
   }
-  if (
-    st.active ||
-    s === 'active' ||
-    s === 'in_progress' ||
-    s === 'running' ||
-    s === 'warn' ||
-    s === 'partial' ||
-    (activeIdx > 0 && idx + 1 === activeIdx)
-  ) {
+  if (s === 'active' || s === 'in_progress' || s === 'running' || s === 'warn' || s === 'partial') {
     return { cls: 'accent', text: '进行中', key: 'active' };
   }
   if (s === 'fail' || s === 'failed' || s === 'error') {
@@ -605,42 +565,15 @@ function mapMilestoneStatus(
   return { cls: 'muted', dotCls: 'muted', text: '未开始', key: 'pending' };
 }
 
-function formatMilestoneEvidence(evidence: string | string[] | undefined): string {
-  if (typeof evidence === 'string') return evidence.trim();
-  if (Array.isArray(evidence)) {
-    return evidence
-      .map((item) => String(item).trim())
-      .filter(Boolean)
-      .join(' · ');
-  }
-  return '';
-}
-
 function extractStagesList(ov: DashboardOverview): StageStep[] {
-  const rawDetail = state.details.stages as unknown;
-  if (Array.isArray(rawDetail) && rawDetail.length > 0) {
-    return rawDetail as StageStep[];
+  if (Array.isArray(state.details.stages) && state.details.stages.length > 0) {
+    return state.details.stages;
   }
-  if (rawDetail && typeof rawDetail === 'object') {
-    const rec = rawDetail as Record<string, unknown>;
-    const inner = rec.details as Record<string, unknown> | undefined;
-    const snap = rec.snapshot as DashboardOverview | undefined;
-    const candidates = [
-      rec.stages,
-      rec.steps,
-      inner?.stages,
-      inner?.steps,
-      snap?.stages,
-      snap?.cards?.stage?.steps,
-      snap?.cards?.stage?.stages_summary,
-    ];
-    for (const c of candidates) {
-      if (Array.isArray(c) && c.length > 0) return c as StageStep[];
-    }
+  if (Array.isArray(ov.cards?.stage?.steps) && ov.cards.stage.steps.length > 0) {
+    return ov.cards.stage.steps;
   }
-  const ovCandidates = [ov.stages, ov.cards?.stage?.steps, ov.cards?.stage?.stages_summary];
-  for (const c of ovCandidates) {
-    if (Array.isArray(c) && c.length > 0) return c as StageStep[];
+  if (Array.isArray(ov.cards?.stage?.stages_summary) && ov.cards.stage.stages_summary.length > 0) {
+    return ov.cards.stage.stages_summary;
   }
   return DEFAULT_STAGE_STEPS;
 }
@@ -700,22 +633,103 @@ function computeMilestoneStats(
 
 function mapStatusText(status: string | undefined): { cls: string; text: string } {
   const s = (status || '').toLowerCase();
-  if (s === 'reusable' || s === 'pass' || s === 'passed' || s === 'ok' || s === 'clean' || s === 'done' || s === 'completed') {
-    return { cls: 'ok', text: s === 'reusable' ? '可复用' : s === 'clean' ? '封存完好' : '通过' };
+  if (s === 'reusable') {
+    return { cls: 'ok', text: '可复用' };
+  }
+  if (s === 'invalidated' || s === 'stale' || s === 'expired' || s === 'mismatch') {
+    return { cls: 'bad', text: '已失效' };
+  }
+  if (s === 'locked' || s === 'sealed') {
+    return { cls: 'muted', text: '已封存' };
+  }
+  if (s === 'missing' || s === 'unrun' || s === 'pending' || s === 'uninitialized') {
+    return { cls: 'muted', text: s === 'unrun' ? '未运行' : s === 'uninitialized' ? '未初始化' : '未开始' };
+  }
+  if (s === 'pass' || s === 'passed' || s === 'ok' || s === 'clean' || s === 'done' || s === 'completed') {
+    return { cls: 'ok', text: s === 'clean' ? '封存完好' : '通过' };
   }
   if (s === 'warn' || s === 'warning' || s === 'in_progress' || s === 'active' || s === 'running' || s === 'partial') {
     return { cls: 'warn', text: s === 'in_progress' || s === 'active' ? '进行中' : '提醒' };
   }
-  if (s === 'stale' || s === 'fail' || s === 'failed' || s === 'violation' || s === 'error' || s === 'holdout_contamination' || s === 'contaminated') {
-    return { cls: 'bad', text: s === 'stale' ? '已失效' : s.includes('contam') ? '疑似泄露' : '违规' };
+  if (
+    s === 'fail' ||
+    s === 'failed' ||
+    s === 'violation' ||
+    s === 'error' ||
+    s.includes('contam') ||
+    s === 'malformed_ledger' ||
+    s === 'ledger_unsafe'
+  ) {
+    return { cls: 'bad', text: s.includes('contam') ? '疑似泄露' : s === 'error' ? '异常' : '违规' };
   }
-  if (s === 'locked' || s === 'sealed') {
-    return { cls: 'muted', text: '盲测封存' };
-  }
-  if (s === 'author_needed' || s === 'author_input_needed') {
+  if (s === 'author_input_needed' || s === 'evidence needed') {
     return { cls: 'warn', text: '待人工补填' };
   }
   return { cls: 'muted', text: '未开始' };
+}
+
+function summarizeReportCounts(rec: StoredAuditRecord): {
+  status: string;
+  passed: boolean | null;
+  violationsCount: number;
+  warningsCount: number;
+  violationsList: string[];
+  warningsList: string[];
+} {
+  const rc = typeof rec.returncode === 'number' ? rec.returncode : 1;
+  const inner = rec.report && typeof rec.report === 'object' ? rec.report : null;
+  let passed: boolean | null =
+    inner && typeof inner.passed === 'boolean' ? inner.passed : typeof rec.ok === 'boolean' && (rc === 0 || rc === 1) ? rc === 0 : null;
+
+  const violationsList: string[] = [];
+  const warningsList: string[] = [];
+
+  if (inner) {
+    if (Array.isArray(inner.violations)) {
+      for (const v of inner.violations) {
+        violationsList.push(typeof v === 'string' ? v : JSON.stringify(v));
+      }
+    }
+    if (Array.isArray(inner.warnings)) {
+      for (const w of inner.warnings) {
+        warningsList.push(typeof w === 'string' ? w : JSON.stringify(w));
+      }
+    }
+    for (const subKey of ['single', 'splits', 'parallel', 'holdout']) {
+      const sub = inner[subKey];
+      if (sub && typeof sub === 'object') {
+        const subObj = sub as Record<string, unknown>;
+        if (Array.isArray(subObj.warnings)) {
+          for (const w of subObj.warnings) {
+            warningsList.push(`[${subKey}] ${typeof w === 'string' ? w : JSON.stringify(w)}`);
+          }
+        }
+        if (Array.isArray(subObj.violations)) {
+          for (const v of subObj.violations) {
+            violationsList.push(`[${subKey}] ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+          }
+        }
+        if (subObj.passed === false && violationsList.length === 0) {
+          const stText = typeof subObj.status === 'string' ? subObj.status : 'failed';
+          violationsList.push(`[${subKey}] 检查未通过 (${stText})`);
+        }
+      }
+    }
+  }
+
+  let vCount = violationsList.length;
+  if (vCount === 0 && passed === false) {
+    vCount = 1;
+    violationsList.push('审计脚本返回 passed=false（详见原始报告）');
+  }
+  const wCount = warningsList.length;
+
+  let status = 'pass';
+  if (rc !== 0 && rc !== 1) status = 'error';
+  else if (passed === false || vCount > 0) status = 'fail';
+  else if (wCount > 0) status = 'warn';
+
+  return { status, passed, violationsCount: vCount, warningsCount: wCount, violationsList, warningsList };
 }
 
 function applyContext(ctx: McpUiHostContext | undefined): void {
@@ -733,6 +747,7 @@ async function openProject(projectRoot: string): Promise<void> {
   state.loading = true;
   state.banner = null;
   state.details = {};
+  state.loadedTabs = {};
   state.lastAuditRun = null;
   render();
   try {
@@ -744,11 +759,15 @@ async function openProject(projectRoot: string): Promise<void> {
       state.banner = { kind: 'error', text: extractErrorText(res) };
     } else {
       const payload = extractPayload<DashboardOverview>(res);
-      if (payload) {
-        state.overview = payload;
-        if (payload.tab && TAB_ITEMS.some((t) => t.key === payload.tab)) {
-          state.activeTab = payload.tab;
-        }
+      const unwrapped = unwrapDashboardPayload(payload);
+      if (unwrapped.snapshot) {
+        state.overview = unwrapped.snapshot;
+      }
+      if (unwrapped.details) {
+        state.details = unwrapped.details;
+      }
+      if (unwrapped.tab) {
+        state.activeTab = unwrapped.tab;
       }
     }
   } catch (err) {
@@ -762,22 +781,27 @@ async function openProject(projectRoot: string): Promise<void> {
   }
 }
 
-async function refreshDashboard(): Promise<void> {
+async function refreshDashboard(preserveBanner = false): Promise<void> {
   if (!state.hostCaps?.serverTools) return;
   const projectRoot = state.overview?.project_root;
   state.loading = true;
-  state.banner = null;
+  if (!preserveBanner) state.banner = null;
   render();
   try {
     const res = await app.callServerTool({
       name: 'open_research_dashboard',
-      arguments: projectRoot ? { project_root: projectRoot } : {},
+      arguments: projectRoot ? { project_root: projectRoot, tab: state.activeTab } : { tab: state.activeTab },
     });
     if (res.isError) {
       state.banner = { kind: 'error', text: extractErrorText(res) };
     } else {
       const payload = extractPayload<DashboardOverview>(res);
-      if (payload) state.overview = payload;
+      const unwrapped = unwrapDashboardPayload(payload);
+      if (unwrapped.snapshot) {
+        state.overview = unwrapped.snapshot;
+      }
+      state.details = unwrapped.details || {};
+      state.loadedTabs = {};
     }
     if (state.activeTab !== 'overview' && state.overview?.bound !== false) {
       await fetchTabDetail(state.activeTab, true);
@@ -792,7 +816,7 @@ async function refreshDashboard(): Promise<void> {
 
 async function fetchTabDetail(tab: TabKey, force = false): Promise<void> {
   if (tab === 'overview') return;
-  if (!force && state.details[tab]) return;
+  if (!force && state.loadedTabs[tab]) return;
   if (!state.hostCaps?.serverTools || !state.overview?.project_root) return;
 
   state.detailLoading = true;
@@ -808,9 +832,17 @@ async function fetchTabDetail(tab: TabKey, force = false): Promise<void> {
     if (res.isError) {
       state.banner = { kind: 'error', text: extractErrorText(res) };
     } else {
-      const data = extractPayload<Record<string, unknown>>(res);
-      if (data) {
-        (state.details as Record<string, unknown>)[tab] = data;
+      const raw = extractPayload<DetailsEnvelope>(res);
+      const unwrapped = unwrapDashboardPayload(raw);
+      if (unwrapped.snapshot) {
+        state.overview = unwrapped.snapshot;
+      }
+      if (unwrapped.details) {
+        state.details = unwrapped.details;
+        state.loadedTabs[tab] = true;
+      }
+      if (unwrapped.tab) {
+        state.activeTab = unwrapped.tab;
       }
     }
   } catch (err) {
@@ -823,6 +855,7 @@ async function fetchTabDetail(tab: TabKey, force = false): Promise<void> {
 
 async function runHoldoutCheck(): Promise<void> {
   if (!state.hostCaps?.serverTools || !state.overview?.project_root) return;
+  const currentRoot = state.overview.project_root;
   state.auditRunning = true;
   state.banner = null;
   render();
@@ -830,28 +863,35 @@ async function runHoldoutCheck(): Promise<void> {
     const res = await app.callServerTool({
       name: 'app_run_cpu_audit',
       arguments: {
-        project_root: state.overview.project_root,
-        script: 'audit_dataset.py',
-        args: { check_holdout: true },
+        project_root: currentRoot,
+        auditor: 'audit_dataset',
+        target_args: { check_holdout: true },
       },
     });
     const data = extractPayload<CpuAuditResult>(res);
-    if (res.isError && !data) {
-      state.banner = { kind: 'error', text: extractErrorText(res) };
-    } else if (data) {
+    if (data) {
       state.lastAuditRun = data;
-      if (data.returncode === 1) {
-        state.banner = {
-          kind: 'warn',
-          text: 'Holdout 账本复检完成（退出码 1）：检测到红线问题，请查看下方报告。',
-        };
+      if (data.ok === true) {
+        await refreshDashboard(true);
+        if (data.returncode === 1) {
+          state.banner = {
+            kind: 'warn',
+            text: 'Holdout 账本复检完成：检出红线违规 RC=1，请查看下方报告。',
+          };
+        } else {
+          state.banner = {
+            kind: 'ok',
+            text: 'Holdout 账本复检完成：已通过 RC=0。',
+          };
+        }
       } else {
         state.banner = {
-          kind: 'ok',
-          text: 'Holdout 账本复检完成：状态正常。',
+          kind: 'error',
+          text: data.error || extractErrorText(res),
         };
       }
-      await fetchTabDetail('audits', true);
+    } else if (res.isError) {
+      state.banner = { kind: 'error', text: extractErrorText(res) };
     }
   } catch (err) {
     state.banner = { kind: 'error', text: `复检执行异常：${String(err)}` };
@@ -866,15 +906,14 @@ async function attachSummaryToContext(): Promise<void> {
   const ov = state.overview;
   const stagesList = extractStagesList(ov);
   const msStats = computeMilestoneStats(ov, stagesList);
-  const stageLabel =
-    ov.cards?.stage?.label ||
-    (typeof ov.cards?.stage?.current_stage === 'string' ? ov.cards.stage.current_stage : '') ||
-    '未开始';
+  const stageLabel = ov.cards?.stage?.label || ov.cards?.stage?.current_stage || '未开始';
+  const pre = ov.cards?.precompute || {};
+  const aud = ov.cards?.audits || {};
   const summaryText = [
     `当前科研看板项目：${ov.project_root || '未绑定'}`,
-    `阶段：${stageLabel}（${msStats.labelText}）`,
-    `预计算：可复用 ${ov.cards?.precompute?.reusable_items ?? 0} / 失效 ${ov.cards?.precompute?.stale_items ?? 0}`,
-    `体检：违规 ${ov.cards?.audits?.violations ?? 0} / 提醒 ${ov.cards?.audits?.warnings ?? 0} / 待补填 ${ov.cards?.audits?.author_needed ?? 0}`,
+    `阶段：${stageLabel}（里程碑 ${ov.cards?.stage?.milestones_done ?? msStats.done}/${ov.cards?.stage?.milestones_total ?? msStats.total}）`,
+    `预计算：可复用 ${pre.reusable_count ?? 0} / 已失效 ${pre.invalidated_count ?? 0} / 封存 ${pre.locked_count ?? 0}｜Holdout：${aud.holdout_status || 'UNINITIALIZED'}`,
+    `体检：通过 ${aud.passed_count ?? 0} / 违规失败 ${aud.failed_count ?? 0} / 提醒 ${aud.warning_count ?? 0} / 待人工补填 ${aud.author_needed_count ?? 0}`,
   ].join('；');
   try {
     await app.updateModelContext({
@@ -1019,13 +1058,10 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
   c1Head.appendChild(c1Icon);
   c1.appendChild(c1Head);
 
-  const stageTitleVal =
-    stage.label ||
-    (typeof stage.current_stage === 'string' && stage.current_stage.trim() ? stage.current_stage : '') ||
-    '未开始';
+  const stageTitleVal = stage.label || stage.current_stage || '未开始';
   c1.appendChild(el('div', { class: 'card-value' }, stageTitleVal));
 
-  const openRedlines = stage.open_redlines ?? stage.redlines_count ?? 0;
+  const openRedlines = stage.open_redlines ?? 0;
   const c1Meta = el('div', { class: 'card-meta' });
 
   const msDot = el('span', { class: 'dot-stat' });
@@ -1034,11 +1070,9 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
       ? 'bad'
       : msStats.warn > 0
         ? 'warn'
-        : msStats.hasExplicitOrItems && msStats.done >= msStats.total && msStats.total > 0
+        : msStats.done > 0
           ? 'ok'
-          : msStats.done > 0
-            ? 'ok'
-            : 'muted';
+          : 'muted';
   msDot.appendChild(el('span', { class: `dot ${msDotCls}` }));
   msDot.appendChild(el('span', undefined, msStats.labelText));
   c1Meta.appendChild(msDot);
@@ -1047,25 +1081,18 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
   redDot.appendChild(el('span', { class: `dot ${openRedlines > 0 ? 'bad' : 'ok'}` }));
   redDot.appendChild(el('span', undefined, openRedlines > 0 ? `未消红线 ${openRedlines} 项` : '当前无未消红线'));
   c1Meta.appendChild(redDot);
-  const subNote = stage.subtitle || (stage.current_label && stage.current_label !== stageTitleVal ? stage.current_label : '');
-  if (subNote) {
-    c1Meta.appendChild(el('span', undefined, subNote));
+  if (stage.current_label && stage.current_label !== stageTitleVal) {
+    c1Meta.appendChild(el('span', undefined, stage.current_label));
   }
   c1.appendChild(c1Meta);
 
-  const activeIdx =
-    typeof stage.step_index === 'number'
-      ? stage.step_index
-      : typeof stage.current_stage === 'number'
-        ? stage.current_stage
-        : 0;
   const dotsRow = el('div', { class: 'stage-dots' });
   stagesList.slice(0, 4).forEach((st, idx) => {
     if (idx > 0) {
       dotsRow.appendChild(el('span', { class: 'stage-arrow', 'aria-hidden': 'true' }, '→'));
     }
     const label = getStageTitle(st, idx);
-    const stInfo = mapStageStatus(st, idx, activeIdx);
+    const stInfo = mapStageStatus(st);
     const pillCls = `stage-step-pill stage-step-btn${stInfo.key === 'done' ? ' done' : stInfo.key === 'active' ? ' active' : ''}`;
     const btn = el('button', { type: 'button', class: pillCls, title: `${label} · ${stInfo.text}（点击查看阶段明细）` });
     btn.appendChild(el('span', undefined, label));
@@ -1084,14 +1111,18 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
     dotsRow.appendChild(btn);
   });
   c1.appendChild(dotsRow);
-  c1.appendChild(createSparklineSvg(stage.sparkline || stage.series, '#2563eb', 'stage'));
+  c1.appendChild(createSparklineSvg(stage.trend, '#2563eb', 'stage'));
   grid.appendChild(c1);
 
   // Card 2: 显卡预计算与省卡台账
   const pre = ov.cards?.precompute || {};
-  const reusable = pre.reusable_items ?? 0;
-  const stale = pre.stale_items ?? 0;
-  const holdoutStatus = pre.holdout_status || pre.holdout_label || '未登记';
+  const aud = ov.cards?.audits || {};
+  const reusable = pre.reusable_count ?? 0;
+  const invalidated = pre.invalidated_count ?? 0;
+  const missing = pre.missing_count ?? 0;
+  const locked = pre.locked_count ?? 0;
+  const holdoutStatus = aud.holdout_status || 'UNINITIALIZED';
+
   const c2 = el('article', { class: 'card' });
   const c2Head = el('div', { class: 'card-head' });
   c2Head.appendChild(el('span', { class: 'card-title' }, '显卡预计算与省卡台账'));
@@ -1105,33 +1136,40 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
   const c2Meta = el('div', { class: 'card-meta' });
   const okPre = el('span', { class: 'dot-stat' });
   okPre.appendChild(el('span', { class: 'dot ok' }));
-  okPre.appendChild(el('span', undefined, `${reusable} 绿灯复用`));
+  okPre.appendChild(el('span', undefined, `${reusable} 可复用`));
   c2Meta.appendChild(okPre);
 
   const badPre = el('span', { class: 'dot-stat' });
-  badPre.appendChild(el('span', { class: `dot ${stale > 0 ? 'bad' : 'muted'}` }));
-  badPre.appendChild(el('span', undefined, `${stale} 失效重算`));
+  badPre.appendChild(el('span', { class: `dot ${invalidated > 0 ? 'bad' : 'muted'}` }));
+  badPre.appendChild(el('span', undefined, `${invalidated} 已失效`));
   c2Meta.appendChild(badPre);
+
+  const lockPre = el('span', { class: 'dot-stat' });
+  lockPre.appendChild(el('span', { class: 'dot muted' }));
+  lockPre.appendChild(el('span', undefined, `${locked} 已封存 · ${missing} 未开始`));
+  c2Meta.appendChild(lockPre);
   c2.appendChild(c2Meta);
 
   const lockRow = el('div', { class: 'card-meta' });
   const holdLower = holdoutStatus.toLowerCase();
-  const holdCls = holdLower.includes('contam') ? 'bad' : holdLower.includes('clean') ? 'ok' : 'muted';
+  const holdCls =
+    holdLower.includes('contam') || holdLower.includes('malformed') || holdLower.includes('unsafe')
+      ? 'bad'
+      : holdLower === 'clean'
+        ? 'ok'
+        : 'muted';
   lockRow.appendChild(el('span', { class: `pill ${holdCls}` }, `Holdout 锁：${holdoutStatus}`));
-  if (pre.saved_note) {
-    lockRow.appendChild(el('span', undefined, pre.saved_note));
-  }
   c2.appendChild(lockRow);
-  c2.appendChild(createSparklineSvg(pre.sparkline || pre.series, '#16a34a', 'precompute'));
+  c2.appendChild(createSparklineSvg([reusable, locked, missing, invalidated], '#16a34a', 'precompute'));
   grid.appendChild(c2);
 
   // Card 3: 红线体检总览
-  const aud = ov.cards?.audits || {};
-  const passed = aud.passed_runs ?? 0;
-  const total = aud.total_runs ?? 0;
-  const viol = aud.violations ?? 0;
-  const warn = aud.warnings ?? 0;
-  const auth = aud.author_needed ?? 0;
+  const passed = aud.passed_count ?? 0;
+  const total = aud.total_reports ?? 0;
+  const failed = aud.failed_count ?? 0;
+  const warn = aud.warning_count ?? 0;
+  const authCount = aud.author_needed_count ?? 0;
+
   const c3 = el('article', { class: 'card' });
   const c3Head = el('div', { class: 'card-head' });
   c3Head.appendChild(el('span', { class: 'card-title' }, '红线体检总览'));
@@ -1143,10 +1181,10 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
   c3.appendChild(el('div', { class: 'card-value' }, total > 0 ? `${passed} / ${total} 通过` : '暂无体检记录'));
 
   const c3Meta = el('div', { class: 'card-meta' });
-  const dViol = el('span', { class: 'dot-stat' });
-  dViol.appendChild(el('span', { class: `dot ${viol > 0 ? 'bad' : 'muted'}` }));
-  dViol.appendChild(el('span', undefined, `${viol} 违规`));
-  c3Meta.appendChild(dViol);
+  const dFail = el('span', { class: 'dot-stat' });
+  dFail.appendChild(el('span', { class: `dot ${failed > 0 ? 'bad' : 'muted'}` }));
+  dFail.appendChild(el('span', undefined, `${failed} 违规失败`));
+  c3Meta.appendChild(dFail);
 
   const dWarn = el('span', { class: 'dot-stat' });
   dWarn.appendChild(el('span', { class: `dot ${warn > 0 ? 'warn' : 'muted'}` }));
@@ -1154,12 +1192,19 @@ function renderSummaryCards(ov: DashboardOverview): HTMLElement {
   c3Meta.appendChild(dWarn);
 
   const dAuth = el('span', { class: 'dot-stat' });
-  dAuth.appendChild(el('span', { class: `dot ${auth > 0 ? 'warn' : 'muted'}` }));
-  dAuth.appendChild(el('span', undefined, `${auth} 待人工补填`));
+  dAuth.appendChild(el('span', { class: `dot ${authCount > 0 ? 'warn' : 'muted'}` }));
+  dAuth.appendChild(el('span', undefined, `${authCount} 待人工补填`));
   c3Meta.appendChild(dAuth);
   c3.appendChild(c3Meta);
 
-  c3.appendChild(createSparklineSvg(aud.sparkline || aud.series, '#2563eb', 'audits'));
+  const timelineVals =
+    ov.timeline && ov.timeline.length >= 2
+      ? ov.timeline
+          .slice(0, 12)
+          .reverse()
+          .map((ev) => (ev.status === 'pass' ? 2 : ev.status === 'warn' ? 1 : 0))
+      : [passed, warn, failed, authCount];
+  c3.appendChild(createSparklineSvg(timelineVals, '#2563eb', 'audits'));
   grid.appendChild(c3);
 
   return grid;
@@ -1214,54 +1259,58 @@ function renderMatrixPanel(ov: DashboardOverview): HTMLElement {
   inspector.appendChild(inspectorLabel);
 
   if (state.matrixView === 'precompute') {
-    const arms = ov.matrix?.precompute_arms || [];
-    if (arms.length === 0) {
+    const flatEntries = ov.matrix?.precompute_arms || [];
+    if (flatEntries.length === 0) {
       panel.appendChild(el('div', { class: 'panel-sub' }, '暂未检测到预计算清单或实验臂分片记录。'));
     } else {
+      const grouped = new Map<string, PrecomputeFlatItem[]>();
+      for (const entry of flatEntries) {
+        const armName = entry.arm || '未命名实验臂';
+        const list = grouped.get(armName);
+        if (list) list.push(entry);
+        else grouped.set(armName, [entry]);
+      }
+
       const rowsWrap = el('div', { class: 'matrix-rows' });
-      for (const arm of arms) {
-        const armName = arm.label || arm.name || arm.arm || '未命名实验臂';
+      for (const [armName, shards] of grouped.entries()) {
         const row = el('div', { class: 'matrix-row' });
         row.appendChild(el('div', { class: 'matrix-row-label', title: armName }, armName));
 
         const track = el('div', { class: 'cells-track' });
-        const shards = arm.shards || arm.cells || [];
-        if (shards.length === 0) {
-          track.appendChild(el('span', { class: 'panel-sub' }, '无分片'));
-        } else {
-          for (const sh of shards) {
-            const st = (sh.status || 'missing').toLowerCase();
-            const sqCls =
-              st === 'reusable' || st === 'pass'
-                ? 'sq-reusable'
-                : st === 'stale' || st === 'fail'
-                  ? 'sq-stale'
-                  : st === 'locked' || st === 'sealed'
-                    ? 'sq-locked'
-                    : 'sq-missing';
-            const shardLabel = sh.shard || sh.name || sh.id || '分片';
-            const statusText = mapStatusText(st).text;
-            const fp = sh.input_fingerprint || sh.fingerprint || '无';
-            const reason = sh.invalidation_reason || sh.reason || '';
-            const detailStr = `${armName} / ${shardLabel} · 状态：${statusText} · 指纹：${fp}${reason ? ` · 说明：${reason}` : ''}`;
+        for (const sh of shards) {
+          const st = (sh.status || 'missing').toLowerCase();
+          const sqCls =
+            st === 'reusable' || st === 'pass'
+              ? 'sq-reusable'
+              : st === 'invalidated' || st === 'fail'
+                ? 'sq-stale'
+                : st === 'locked' || st === 'sealed'
+                  ? 'sq-locked'
+                  : 'sq-missing';
+          const shardLabel = sh.shard || 'default';
+          const statusText = mapStatusText(st).text;
+          const fp = sh.input_fingerprint || '无';
+          const linePart = typeof sh.line_count === 'number' ? ` · ${sh.line_count} 行` : '';
+          const sizePart =
+            typeof sh.size_bytes === 'number' ? ` · ${(sh.size_bytes / 1024).toFixed(1)} KB` : '';
+          const detailStr = `${armName} / ${shardLabel} · 状态：${statusText} · 指纹：${fp}${linePart}${sizePart}`;
 
-            const cellBtn = el('button', {
-              type: 'button',
-              class: `sq-cell ${sqCls}`,
-              title: detailStr,
-              'aria-label': detailStr,
-            });
-            if (sqCls === 'sq-locked') {
-              cellBtn.appendChild(createLockSvg(11));
-            }
-            const updateInspector = () => {
-              state.inspectorText = detailStr;
-              inspectorLabel.textContent = detailStr;
-            };
-            cellBtn.addEventListener('mouseenter', updateInspector);
-            cellBtn.addEventListener('click', updateInspector);
-            track.appendChild(cellBtn);
+          const cellBtn = el('button', {
+            type: 'button',
+            class: `sq-cell ${sqCls}`,
+            title: detailStr,
+            'aria-label': detailStr,
+          });
+          if (sqCls === 'sq-locked') {
+            cellBtn.appendChild(createLockSvg(11));
           }
+          const updateInspector = () => {
+            state.inspectorText = detailStr;
+            inspectorLabel.textContent = detailStr;
+          };
+          cellBtn.addEventListener('mouseenter', updateInspector);
+          cellBtn.addEventListener('click', updateInspector);
+          track.appendChild(cellBtn);
         }
         row.appendChild(track);
         rowsWrap.appendChild(row);
@@ -1272,8 +1321,8 @@ function renderMatrixPanel(ov: DashboardOverview): HTMLElement {
     const legend = el('div', { class: 'legend-row' });
     const items: Array<{ cls: string; label: string; lock?: boolean }> = [
       { cls: 'sq-reusable', label: '指纹匹配可直接复用' },
-      { cls: 'sq-stale', label: '模板/模型变更需重算' },
-      { cls: 'sq-missing', label: '未生成' },
+      { cls: 'sq-stale', label: '指纹失效需重算' },
+      { cls: 'sq-missing', label: '未开始 / 缺失' },
       { cls: 'sq-locked', label: 'Holdout 封存锁区', lock: true },
     ];
     for (const lg of items) {
@@ -1286,11 +1335,14 @@ function renderMatrixPanel(ov: DashboardOverview): HTMLElement {
     }
     inspector.appendChild(legend);
   } else {
-    const tiles = ov.matrix?.redline_grid && ov.matrix.redline_grid.length > 0 ? ov.matrix.redline_grid : DEFAULT_REDLINE_TILES;
+    const tiles =
+      ov.matrix?.redline_grid && ov.matrix.redline_grid.length > 0
+        ? ov.matrix.redline_grid
+        : DEFAULT_REDLINE_TILES;
     const grid = el('div', { class: 'redline-tiles' });
     for (const tile of tiles) {
-      const label = tile.label || tile.name || tile.key || tile.id || '检查项';
-      const st = (tile.status || 'unknown').toLowerCase();
+      const label = tile.label || tile.key || tile.id || '检查项';
+      const st = (tile.status || 'unrun').toLowerCase();
       const mapped = mapStatusText(st);
       const tileCls =
         mapped.cls === 'ok'
@@ -1309,11 +1361,7 @@ function renderMatrixPanel(ov: DashboardOverview): HTMLElement {
       tHead.appendChild(el('span', { class: `pill ${mapped.cls}` }, mapped.text));
       btn.appendChild(tHead);
 
-      const subParts: string[] = [];
-      if (typeof tile.violations === 'number') subParts.push(`违规 ${tile.violations}`);
-      if (typeof tile.warnings === 'number') subParts.push(`提醒 ${tile.warnings}`);
-      if (typeof tile.count === 'number' && subParts.length === 0) subParts.push(`记录 ${tile.count}`);
-      const subText = tile.summary || tile.detail || (subParts.length > 0 ? subParts.join(' · ') : '暂无运行记录');
+      const subText = tile.detail || '未运行';
       btn.appendChild(el('div', { class: 'redline-tile-sub' }, subText));
 
       const detailStr = `${label} · 状态：${mapped.text} · ${subText}`;
@@ -1338,28 +1386,37 @@ function renderTimelinePanel(ov: DashboardOverview): HTMLElement {
   const panel = el('section', { class: 'panel' });
   const head = el('div', { class: 'panel-head' });
   head.appendChild(el('div', { class: 'panel-title' }, '红线体检健康时间线'));
-  head.appendChild(el('div', { class: 'panel-sub' }, '绿 = 通过 · 黄 = 提醒/待补填 · 红 = 违规'));
+  head.appendChild(el('div', { class: 'panel-sub' }, '绿 = 通过 · 黄 = 提醒 · 红 = 违规/异常'));
   panel.appendChild(head);
 
-  const timelineNote = el('div', { class: 'matrix-inspector' }, '悬停或点击时间线方格，查看对应脚本运行结果摘要。');
+  const timelineNote = el('div', { class: 'matrix-inspector' }, '悬停或点击时间线方格，查看对应体检运行结果摘要。');
 
-  const rawRows: TimelineRow[] =
-    ov.timeline && ov.timeline.length > 0
-      ? ov.timeline
-      : DEFAULT_TIMELINE_SCRIPTS.map((s): TimelineRow => ({ script: s, runs: [] }));
-  for (const rowData of rawRows) {
-    const scriptName = rowData.label || rowData.name || rowData.script || 'audit.py';
-    const runs = rowData.runs || rowData.squares || [];
+  const events = ov.timeline || [];
+  const grouped = new Map<string, TimelineEvent[]>();
+  for (const ev of events) {
+    const label =
+      ev.label || (ev.subcommand ? `${ev.auditor || 'audit'}:${ev.subcommand}` : ev.auditor) || '未知体检项';
+    const list = grouped.get(label);
+    if (list) list.push(ev);
+    else grouped.set(label, [ev]);
+  }
+
+  const rows: Array<{ label: string; runs: TimelineEvent[] }> =
+    grouped.size > 0
+      ? Array.from(grouped.entries()).map(([label, list]) => ({ label, runs: list.slice().reverse() }))
+      : DEFAULT_TIMELINE_AUDITORS.map((au) => ({ label: au, runs: [] }));
+
+  for (const rowData of rows) {
     const row = el('div', { class: 'timeline-row' });
-    row.appendChild(el('div', { class: 'timeline-name', title: scriptName }, scriptName));
+    row.appendChild(el('div', { class: 'timeline-name', title: rowData.label }, rowData.label));
 
     const track = el('div', { class: 'cells-track' });
-    if (runs.length === 0) {
+    if (rowData.runs.length === 0) {
       for (let i = 0; i < 6; i += 1) {
-        track.appendChild(el('span', { class: 'sq-cell sq-missing', title: `${scriptName} 暂无历史记录` }));
+        track.appendChild(el('span', { class: 'sq-cell sq-missing', title: `${rowData.label} 暂无运行记录` }));
       }
     } else {
-      for (const run of runs) {
+      for (const run of rowData.runs) {
         const mapped = mapStatusText(run.status);
         const sqCls =
           mapped.cls === 'ok'
@@ -1369,12 +1426,11 @@ function renderTimelinePanel(ov: DashboardOverview): HTMLElement {
               : mapped.cls === 'bad'
                 ? 'sq-fail'
                 : 'sq-missing';
-        const ts = run.timestamp || run.date || '未知时间';
-        const info = `${scriptName} (${ts}) · ${mapped.text}${
-          run.summary ? ` · ${run.summary}` : ''
-        }${typeof run.violations === 'number' ? ` · 违规 ${run.violations}` : ''}${
-          typeof run.warnings === 'number' ? ` · 提醒 ${run.warnings}` : ''
-        }`;
+        const ts = run.timestamp || '未知时间';
+        const rcPart = typeof run.returncode === 'number' ? ` · RC=${run.returncode}` : '';
+        const vPart = typeof run.violations_count === 'number' ? ` · 违规 ${run.violations_count}` : '';
+        const wPart = typeof run.warnings_count === 'number' ? ` · 提醒 ${run.warnings_count}` : '';
+        const info = `${rowData.label} (${ts}) · ${mapped.text}${rcPart}${vPart}${wPart}`;
         const cell = el('button', {
           type: 'button',
           class: `sq-cell ${sqCls}`,
@@ -1393,14 +1449,9 @@ function renderTimelinePanel(ov: DashboardOverview): HTMLElement {
     row.appendChild(track);
 
     let pctText = '--';
-    if (typeof rowData.pass_rate === 'number') {
-      const pct = rowData.pass_rate <= 1 ? Math.round(rowData.pass_rate * 100) : Math.round(rowData.pass_rate);
-      pctText = `${pct}%`;
-    } else if (typeof rowData.pass_pct === 'number') {
-      pctText = `${Math.round(rowData.pass_pct)}%`;
-    } else if (runs.length > 0) {
-      const okCount = runs.filter((r) => mapStatusText(r.status).cls === 'ok').length;
-      pctText = `${Math.round((okCount / runs.length) * 100)}%`;
+    if (rowData.runs.length > 0) {
+      const okCount = rowData.runs.filter((r) => mapStatusText(r.status).cls === 'ok').length;
+      pctText = `${Math.round((okCount / rowData.runs.length) * 100)}%`;
     }
     row.appendChild(el('div', { class: 'timeline-pct' }, pctText));
     panel.appendChild(row);
@@ -1413,13 +1464,6 @@ function renderTimelinePanel(ov: DashboardOverview): HTMLElement {
 function renderOverviewStageBackbone(ov: DashboardOverview): HTMLElement {
   const stagesList = extractStagesList(ov).slice(0, 4);
   const msStats = computeMilestoneStats(ov, stagesList);
-  const stageCard = ov.cards?.stage || {};
-  const activeIdx =
-    typeof stageCard.step_index === 'number'
-      ? stageCard.step_index
-      : typeof stageCard.current_stage === 'number'
-        ? stageCard.current_stage
-        : 0;
 
   const panel = el('section', { class: 'panel' });
   const head = el('div', { class: 'panel-head' });
@@ -1463,7 +1507,7 @@ function renderOverviewStageBackbone(ov: DashboardOverview): HTMLElement {
   const grid = el('div', { class: 'backbone-grid' });
   stagesList.forEach((st, idx) => {
     const title = getStageTitle(st, idx);
-    const stInfo = mapStageStatus(st, idx, activeIdx);
+    const stInfo = mapStageStatus(st);
     const cardCls = `backbone-mini-card${
       stInfo.key === 'done' ? ' stage-done' : stInfo.key === 'active' ? ' stage-active' : ''
     }`;
@@ -1478,9 +1522,9 @@ function renderOverviewStageBackbone(ov: DashboardOverview): HTMLElement {
     if (msList.length > 0) {
       const pillsWrap = el('div', { class: 'backbone-mini-milestones' });
       for (const m of msList) {
-        const mLabel = m.label || m.name || m.title || '里程碑';
+        const mLabel = m.label || '里程碑';
         const mInfo = mapMilestoneStatus(m.status);
-        const evText = formatMilestoneEvidence(m.evidence);
+        const evText = m.evidence ? m.evidence.trim() : '';
         const tipParts = [`${mLabel}：${mInfo.text}`];
         if (m.artifact_hint) tipParts.push(`期望交付物：${m.artifact_hint}`);
         if (evText) tipParts.push(`证据：${evText}`);
@@ -1506,13 +1550,6 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
   const panel = el('section', { class: 'panel' });
   const stagesList = extractStagesList(ov);
   const msStats = computeMilestoneStats(ov, stagesList);
-  const stageCard = ov.cards?.stage || {};
-  const activeIdx =
-    typeof stageCard.step_index === 'number'
-      ? stageCard.step_index
-      : typeof stageCard.current_stage === 'number'
-        ? stageCard.current_stage
-        : 0;
 
   const head = el('div', { class: 'panel-head' });
   const titleWrap = el('div');
@@ -1549,19 +1586,18 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
   head.appendChild(summaryGroup);
   panel.appendChild(head);
 
-  if (state.detailLoading && !state.details.stages) {
+  if (state.detailLoading && !state.loadedTabs.stages) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '正在加载阶段与里程碑明细...'));
     return panel;
   }
 
-  // 4-Stage Backbone Stepper
   const stepper = el('div', { class: 'backbone-stepper', 'aria-label': '科研四阶段骨干' });
   stagesList.slice(0, 4).forEach((st, idx) => {
     if (idx > 0) {
       stepper.appendChild(el('span', { class: 'stage-arrow', 'aria-hidden': 'true' }, '→'));
     }
     const title = getStageTitle(st, idx);
-    const stInfo = mapStageStatus(st, idx, activeIdx);
+    const stInfo = mapStageStatus(st);
     const nodeCls = `stepper-node${
       stInfo.key === 'done' ? ' stage-done' : stInfo.key === 'active' ? ' stage-active' : ''
     }`;
@@ -1576,11 +1612,10 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
   });
   panel.appendChild(stepper);
 
-  // Grouped Stage Cards with 2-4 Milestone Deliverable Gates inside each group
   const list = el('div', { class: 'stage-groups-list' });
   stagesList.forEach((st, idx) => {
     const title = getStageTitle(st, idx);
-    const stInfo = mapStageStatus(st, idx, activeIdx);
+    const stInfo = mapStageStatus(st);
     const cardCls = `stage-group-card${
       stInfo.key === 'done' ? ' stage-done' : stInfo.key === 'active' ? ' stage-active' : ''
     }`;
@@ -1589,9 +1624,6 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
     const groupHead = el('div', { class: 'stage-group-head' });
     const groupTitleWrap = el('div', { class: 'stage-group-title-wrap' });
     groupTitleWrap.appendChild(el('div', { class: 'stage-group-title' }, title));
-    if (st.gate || st.note || st.reason) {
-      groupTitleWrap.appendChild(el('div', { class: 'panel-sub' }, st.gate || st.note || st.reason || ''));
-    }
     groupHead.appendChild(groupTitleWrap);
 
     const badges = el('div', { class: 'stage-group-badges' });
@@ -1607,7 +1639,7 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
     if (msList.length > 0) {
       const msGrid = el('div', { class: 'milestones-grid' });
       for (const m of msList) {
-        const mLabel = m.label || m.name || m.title || '未命名里程碑';
+        const mLabel = m.label || '未命名里程碑';
         const mInfo = mapMilestoneStatus(m.status);
         const msCard = el('div', { class: `milestone-card ms-${mInfo.key}` });
 
@@ -1620,7 +1652,7 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
           msCard.appendChild(el('div', { class: 'milestone-hint' }, `期望交付物：${m.artifact_hint}`));
         }
 
-        const evText = formatMilestoneEvidence(m.evidence);
+        const evText = m.evidence ? m.evidence.trim() : '';
         if (evText) {
           msCard.appendChild(el('div', { class: 'milestone-evidence' }, `仓内证据：${evText}`));
         } else {
@@ -1634,10 +1666,10 @@ function renderStagesTab(ov: DashboardOverview): HTMLElement {
       groupCard.appendChild(el('div', { class: 'panel-sub' }, '该阶段暂未上报里程碑交付物门禁明细'));
     }
 
-    const ev = st.evidence || st.files || st.signals || [];
-    if (ev.length > 0) {
+    const sigs = st.signals || [];
+    if (sigs.length > 0) {
       const chips = el('div', { class: 'evidence-chips' });
-      for (const f of ev) {
+      for (const f of sigs) {
         chips.appendChild(el('span', { class: 'chip' }, f));
       }
       groupCard.appendChild(chips);
@@ -1657,41 +1689,81 @@ function renderPrecomputeTab(): HTMLElement {
   head.appendChild(el('div', { class: 'panel-sub' }, '只读输入指纹、文件体积、行数与修改时间，不读取样本正文或标签。'));
   panel.appendChild(head);
 
-  if (state.detailLoading && !state.details.precompute) {
+  if (state.detailLoading && !state.loadedTabs.precompute) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '正在加载预计算明细...'));
     return panel;
   }
 
-  const pre = state.details.precompute;
-  if (pre?.holdout) {
-    const hStatus = pre.holdout.status || '未登记';
+  const holdout = state.details.holdout;
+  if (holdout) {
+    const hStatus = holdout.status || 'UNINITIALIZED';
     const hLower = hStatus.toLowerCase();
-    const bannerCls = hLower.includes('contam') ? 'error' : hLower.includes('clean') ? 'ok' : 'warn';
+    const bannerCls =
+      hLower.includes('contam') || hLower.includes('malformed') || hLower.includes('unsafe')
+        ? 'error'
+        : hLower === 'clean'
+          ? 'ok'
+          : 'warn';
     const hBanner = el('div', { class: `status-banner ${bannerCls}` });
+    const splitsText =
+      holdout.sealed_splits && holdout.sealed_splits.length > 0
+        ? ` · 已封存划分：${holdout.sealed_splits.join(', ')}`
+        : '';
+    const contamText =
+      holdout.contaminated_hashes && holdout.contaminated_hashes.length > 0
+        ? ` · 污染哈希：${holdout.contaminated_hashes.join(', ')}`
+        : '';
     hBanner.appendChild(
       el(
         'span',
         undefined,
-        `Holdout 盲测账本状态：${hStatus}${pre.holdout.summary ? ` · ${pre.holdout.summary}` : ''}`,
+        `Holdout 盲测账本状态：${hStatus} · 记录 ${holdout.entries_count ?? 0} 条${splitsText}${contamText}`,
       ),
     );
-    if (pre.holdout.ledger_path) {
-      hBanner.appendChild(el('span', { class: 'mono' }, pre.holdout.ledger_path));
+    if (holdout.ledger_path) {
+      hBanner.appendChild(el('span', { class: 'mono' }, holdout.ledger_path));
     }
     panel.appendChild(hBanner);
+
+    if (holdout.recent_entries && holdout.recent_entries.length > 0) {
+      panel.appendChild(el('div', { class: 'section-subhead' }, '最近 Holdout 账本登记元数据（只读）'));
+      const hWrap = el('div', { class: 'table-wrap' });
+      const hTable = el('table');
+      const hHead = el('thead');
+      const hTr = el('tr');
+      for (const col of ['SHA-256 前缀', 'Split', 'Run Kind', '时间', '备注']) {
+        hTr.appendChild(el('th', undefined, col));
+      }
+      hHead.appendChild(hTr);
+      hTable.appendChild(hHead);
+      const hBody = el('tbody');
+      for (const ent of holdout.recent_entries) {
+        const tr = el('tr');
+        tr.appendChild(el('td', { class: 'mono' }, ent.dataset_sha256_prefix || '-'));
+        tr.appendChild(el('td', { class: 'mono' }, ent.split || '-'));
+        tr.appendChild(el('td', { class: 'mono' }, ent.run_kind || '-'));
+        tr.appendChild(el('td', { class: 'mono' }, ent.timestamp || '-'));
+        tr.appendChild(el('td', undefined, ent.note || '-'));
+        hBody.appendChild(tr);
+      }
+      hTable.appendChild(hBody);
+      hWrap.appendChild(hTable);
+      panel.appendChild(hWrap);
+    }
   }
 
-  const rows = pre?.items || pre?.manifests || pre?.entries || [];
+  const rows = state.details.precompute_entries || [];
   if (rows.length === 0) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '当前工作区暂未发现预计算清单条目。'));
     return panel;
   }
 
+  panel.appendChild(el('div', { class: 'section-subhead' }, `预计算与封存清单（共 ${rows.length} 项）`));
   const wrap = el('div', { class: 'table-wrap' });
   const table = el('table');
   const thead = el('thead');
   const headTr = el('tr');
-  for (const col of ['实验臂 / 分片', '状态', '输入指纹', '行数 / 大小', '失效原因 / 说明']) {
+  for (const col of ['实验臂 / 分片', '状态', '输入指纹', '行数 / 大小', '产物与清单路径']) {
     headTr.appendChild(el('th', undefined, col));
   }
   thead.appendChild(headTr);
@@ -1700,7 +1772,7 @@ function renderPrecomputeTab(): HTMLElement {
   const tbody = el('tbody');
   for (const r of rows) {
     const tr = el('tr');
-    const armLabel = [r.arm, r.shard || r.name || r.path].filter(Boolean).join(' / ') || '未命名';
+    const armLabel = [r.arm, r.shard].filter(Boolean).join(' / ') || '未命名';
     tr.appendChild(el('td', { class: 'mono' }, armLabel));
 
     const stTd = el('td');
@@ -1708,15 +1780,15 @@ function renderPrecomputeTab(): HTMLElement {
     stTd.appendChild(el('span', { class: `pill ${mapped.cls}` }, mapped.text));
     tr.appendChild(stTd);
 
-    const fp = r.input_fingerprint || r.fingerprint || r.template_sha || r.model_sha || '-';
-    tr.appendChild(el('td', { class: 'mono' }, fp));
+    tr.appendChild(el('td', { class: 'mono' }, r.input_fingerprint || '-'));
 
     const statParts: string[] = [];
-    if (typeof r.rows === 'number') statParts.push(`${r.rows} 行`);
+    if (typeof r.line_count === 'number') statParts.push(`${r.line_count} 行`);
     if (typeof r.size_bytes === 'number') statParts.push(`${(r.size_bytes / 1024).toFixed(1)} KB`);
     tr.appendChild(el('td', undefined, statParts.join(' · ') || '-'));
 
-    tr.appendChild(el('td', undefined, r.invalidation_reason || r.reason || '-'));
+    const pathParts = [r.artifact_path, r.manifest_path ? `清单: ${r.manifest_path}` : '', r.reason].filter(Boolean);
+    tr.appendChild(el('td', { class: 'mono' }, pathParts.join(' · ') || '-'));
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
@@ -1730,7 +1802,7 @@ function renderAuditsTab(): HTMLElement {
   const head = el('div', { class: 'panel-head' });
   const titleWrap = el('div');
   titleWrap.appendChild(el('div', { class: 'panel-title' }, '红线体检明细与待人工补填'));
-  titleWrap.appendChild(el('div', { class: 'panel-sub' }, '仅允许白名单只读检查；退出码 1 表示正常检出红线问题。'));
+  titleWrap.appendChild(el('div', { class: 'panel-sub' }, '仅允许白名单只读检查；退出码 RC=1 表示正常检出红线问题。'));
   head.appendChild(titleWrap);
 
   const runBtn = el(
@@ -1747,107 +1819,158 @@ function renderAuditsTab(): HTMLElement {
 
   if (state.lastAuditRun) {
     const ar = state.lastAuditRun;
-    const isRed = ar.returncode === 1;
+    const isOk = ar.ok === true;
+    const isRed = isOk && ar.returncode === 1;
     const box = el('div', { class: 'detail-item' });
     const boxHead = el('div', { class: 'detail-item-head' });
-    boxHead.appendChild(el('strong', undefined, `最近一次即时复检：${ar.script || 'audit_dataset.py'}`));
-    boxHead.appendChild(
-      el(
-        'span',
-        { class: `pill ${isRed ? 'bad' : 'ok'}` },
-        `returncode: ${ar.returncode ?? 0} (${isRed ? '检出红线' : '通过'})`,
-      ),
-    );
+    const auditorLabel = ar.subcommand ? `${ar.auditor || 'audit_dataset'}:${ar.subcommand}` : ar.auditor || 'audit_dataset';
+    boxHead.appendChild(el('strong', undefined, `最近一次即时复检：${auditorLabel}`));
+
+    const badgeCls = !isOk ? 'bad' : isRed ? 'bad' : 'ok';
+    const badgeText = !isOk
+      ? `执行失败 (RC=${ar.returncode ?? '-'})`
+      : isRed
+        ? '检出红线违规 RC=1'
+        : '已通过 RC=0';
+    boxHead.appendChild(el('span', { class: `pill ${badgeCls}` }, badgeText));
     box.appendChild(boxHead);
-    if (ar.summary || ar.message) {
-      box.appendChild(el('div', { class: 'panel-sub' }, ar.summary || ar.message || ''));
+
+    if (ar.error) {
+      box.appendChild(el('div', { class: 'panel-sub' }, `错误详情：${ar.error}`));
+    }
+    if (ar.report && typeof ar.report === 'object') {
+      const rep = ar.report;
+      const holdoutSub = rep.holdout as Record<string, unknown> | undefined;
+      if (holdoutSub && typeof holdoutSub === 'object') {
+        const hStatus = typeof holdoutSub.status === 'string' ? holdoutSub.status : 'UNKNOWN';
+        const hEntries = typeof holdoutSub.entries === 'number' ? holdoutSub.entries : undefined;
+        const hParts = [`Holdout 账本状态：${hStatus}`];
+        if (hEntries !== undefined) hParts.push(`记录数：${hEntries}`);
+        if (typeof holdoutSub.ledger === 'string') hParts.push(`账本：${holdoutSub.ledger}`);
+        box.appendChild(el('div', undefined, hParts.join(' · ')));
+      } else {
+        const repPassed = typeof rep.passed === 'boolean' ? `passed=${String(rep.passed)}` : '';
+        if (repPassed) box.appendChild(el('div', undefined, repPassed));
+      }
+    }
+    const timeAndPath = [ar.timestamp || ar.cached_at, ar.cached_path ? `缓存：${ar.cached_path}` : '']
+      .filter(Boolean)
+      .join(' · ');
+    if (timeAndPath) {
+      box.appendChild(el('div', { class: 'mono' }, timeAndPath));
     }
     panel.appendChild(box);
   }
 
-  if (state.detailLoading && !state.details.audits) {
+  if (state.detailLoading && !state.loadedTabs.audits) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '正在加载体检明细...'));
     return panel;
   }
 
-  const ad = state.details.audits;
-  const allFindings: AuditFinding[] = [
-    ...(ad?.findings || []),
-    ...(ad?.violations || []).map((v) => ({ ...v, severity: v.severity || 'violation' })),
-    ...(ad?.warnings || []).map((w) => ({ ...w, severity: w.severity || 'warning' })),
-    ...(ad?.author_needed_items || []).map((a) => ({ ...a, severity: a.severity || 'author_needed' })),
-  ];
+  const auditReports = state.details.audit_reports || {};
+  const reportEntries = Object.entries(auditReports);
+  const authorItems = state.details.author_needed_items || [];
 
-  if (allFindings.length === 0) {
-    panel.appendChild(el('div', { class: 'panel-sub' }, '暂未发现违规、提醒或 AUTHOR_INPUT_NEEDED 待人工补填条目。'));
-  } else {
-    const list = el('div', { class: 'detail-list' });
-    for (const f of allFindings) {
-      const item = el('div', { class: 'detail-item' });
-      const itemHead = el('div', { class: 'detail-item-head' });
-      const left = [f.script, f.code].filter(Boolean).join(' · ') || '体检条目';
-      itemHead.appendChild(el('span', { class: 'mono' }, left));
-      const mapped = mapStatusText(f.severity || f.level);
-      itemHead.appendChild(el('span', { class: `pill ${mapped.cls}` }, mapped.text));
-      item.appendChild(itemHead);
-
-      item.appendChild(el('div', undefined, f.message || f.detail || '无详细描述'));
-      if (f.file) {
-        const loc = typeof f.line === 'number' ? `${f.file}:${f.line}` : f.file;
-        item.appendChild(el('div', { class: 'mono' }, loc));
-      }
-      list.appendChild(item);
-    }
-    panel.appendChild(list);
-  }
-
-  const runs = ad?.runs || [];
-  if (runs.length > 0) {
+  if (reportEntries.length > 0) {
+    panel.appendChild(el('div', { class: 'section-subhead' }, `已缓存红线体检报告（${reportEntries.length} 份）`));
     const wrap = el('div', { class: 'table-wrap' });
     const table = el('table');
     const thead = el('thead');
     const htr = el('tr');
-    for (const col of ['脚本', '状态', '退出码', '违规 / 提醒', '时间 / 摘要']) {
+    for (const col of ['体检项目', '来源', '状态', '退出码', '违规 / 提醒', '时间']) {
       htr.appendChild(el('th', undefined, col));
     }
     thead.appendChild(htr);
     table.appendChild(thead);
 
     const tbody = el('tbody');
-    for (const run of runs) {
+    const findingItems: Array<{ label: string; kind: 'fail' | 'warn'; text: string }> = [];
+    for (const [repKey, rec] of reportEntries) {
+      const label = rec.subcommand
+        ? `${rec.auditor || repKey.split('__')[0]}:${rec.subcommand}`
+        : rec.auditor || repKey;
+      const sum = summarizeReportCounts(rec);
       const tr = el('tr');
-      tr.appendChild(el('td', { class: 'mono' }, run.script || '-'));
+      tr.appendChild(el('td', { class: 'mono' }, label));
+      tr.appendChild(el('td', { class: 'mono' }, rec.source || 'plugin_data'));
+
       const stTd = el('td');
-      const mapped = mapStatusText(run.status);
+      const mapped = mapStatusText(sum.status);
       stTd.appendChild(el('span', { class: `pill ${mapped.cls}` }, mapped.text));
       tr.appendChild(stTd);
-      tr.appendChild(el('td', { class: 'mono' }, run.returncode !== undefined ? String(run.returncode) : '-'));
-      tr.appendChild(el('td', undefined, `${run.violations ?? 0} / ${run.warnings ?? 0}`));
-      tr.appendChild(el('td', undefined, [run.timestamp, run.summary].filter(Boolean).join(' · ') || '-'));
+
+      tr.appendChild(el('td', { class: 'mono' }, rec.returncode !== undefined ? String(rec.returncode) : '-'));
+      tr.appendChild(el('td', undefined, `${sum.violationsCount} / ${sum.warningsCount}`));
+      tr.appendChild(el('td', { class: 'mono' }, rec.timestamp || '-'));
       tbody.appendChild(tr);
+
+      for (const vText of sum.violationsList) {
+        findingItems.push({ label, kind: 'fail', text: vText });
+      }
+      for (const wText of sum.warningsList) {
+        findingItems.push({ label, kind: 'warn', text: wText });
+      }
     }
     table.appendChild(tbody);
     wrap.appendChild(table);
     panel.appendChild(wrap);
+
+    if (findingItems.length > 0) {
+      panel.appendChild(el('div', { class: 'section-subhead' }, '违规与提醒详情'));
+      const fList = el('div', { class: 'detail-list' });
+      for (const fi of findingItems) {
+        const item = el('div', { class: 'detail-item' });
+        const itemHead = el('div', { class: 'detail-item-head' });
+        itemHead.appendChild(el('span', { class: 'mono' }, fi.label));
+        itemHead.appendChild(
+          el('span', { class: `pill ${fi.kind === 'fail' ? 'bad' : 'warn'}` }, fi.kind === 'fail' ? '违规' : '提醒'),
+        );
+        item.appendChild(itemHead);
+        item.appendChild(el('div', undefined, fi.text));
+        fList.appendChild(item);
+      }
+      panel.appendChild(fList);
+    }
+  } else {
+    panel.appendChild(el('div', { class: 'panel-sub' }, '暂未发现已缓存的 CPU 红线体检报告。'));
+  }
+
+  panel.appendChild(
+    el('div', { class: 'section-subhead' }, `待人工补填 / 证据缺口（${authorItems.length} 条）`),
+  );
+  if (authorItems.length === 0) {
+    panel.appendChild(el('div', { class: 'panel-sub' }, '暂未发现 AUTHOR_INPUT_NEEDED 或 Evidence needed 待补填条目。'));
+  } else {
+    const aList = el('div', { class: 'detail-list' });
+    for (const a of authorItems) {
+      const item = el('div', { class: 'detail-item' });
+      const itemHead = el('div', { class: 'detail-item-head' });
+      const loc = typeof a.line === 'number' ? `${a.file || '未知文件'}:${a.line}` : a.file || '未知文件';
+      itemHead.appendChild(el('span', { class: 'mono' }, loc));
+      itemHead.appendChild(el('span', { class: 'pill warn' }, a.kind || 'AUTHOR_INPUT_NEEDED'));
+      item.appendChild(itemHead);
+      item.appendChild(el('div', undefined, a.snippet || '待补充'));
+      aList.appendChild(item);
+    }
+    panel.appendChild(aList);
   }
 
   return panel;
 }
 
-function renderAnomaliesTab(ov: DashboardOverview): HTMLElement {
+function renderAnomaliesTab(): HTMLElement {
   const panel = el('section', { class: 'panel' });
   const head = el('div', { class: 'panel-head' });
   head.appendChild(el('div', { class: 'panel-title' }, '实验异常与翻车记录'));
   head.appendChild(el('div', { class: 'panel-sub' }, '兼容解析 YAML 异常单与 [ANOMALY LOG] 7 字段记录块。'));
   panel.appendChild(head);
 
-  if (state.detailLoading && !state.details.anomalies) {
+  if (state.detailLoading && !state.loadedTabs.anomalies) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '正在加载异常记录...'));
     return panel;
   }
 
-  const ad = state.details.anomalies;
-  const items = ad?.anomalies || ad?.records || ad?.items || ov.anomalies || [];
+  const items = state.details.anomalies || [];
   if (items.length === 0) {
     panel.appendChild(el('div', { class: 'panel-sub' }, '当前工作区暂无异常记录。'));
     return panel;
@@ -1857,28 +1980,44 @@ function renderAnomaliesTab(ov: DashboardOverview): HTMLElement {
   for (const itemData of items) {
     const item = el('div', { class: 'detail-item' });
     const itemHead = el('div', { class: 'detail-item-head' });
-    const title = itemData.title || itemData.anomaly_type || itemData.type || itemData.id || '异常记录';
+    const title = itemData.step_or_arm || itemData.anomaly_type || '异常记录';
     itemHead.appendChild(el('strong', undefined, title));
 
     const badgeGroup = el('div', { class: 'actions-group' });
     if (itemData.format) badgeGroup.appendChild(el('span', { class: 'chip' }, itemData.format));
-    const mapped = mapStatusText(itemData.status || itemData.severity || 'warn');
+    if (itemData.anomaly_type && itemData.anomaly_type !== title) {
+      badgeGroup.appendChild(el('span', { class: 'chip' }, itemData.anomaly_type));
+    }
+    if (itemData.severity) {
+      badgeGroup.appendChild(el('span', { class: 'chip' }, `严重度: ${itemData.severity}`));
+    }
+    const mapped = mapStatusText(itemData.status || 'warn');
     badgeGroup.appendChild(el('span', { class: `pill ${mapped.cls}` }, itemData.status || mapped.text));
     itemHead.appendChild(badgeGroup);
     item.appendChild(itemHead);
 
-    const phenom = itemData.phenomenon || itemData.description;
-    if (phenom) {
-      item.appendChild(el('div', undefined, `现象：${phenom}`));
+    if (itemData.symptom) {
+      item.appendChild(el('div', undefined, `现象：${itemData.symptom}`));
+    }
+    if (itemData.vram_or_exit_code) {
+      item.appendChild(el('div', { class: 'mono' }, `显存 / 退出码：${itemData.vram_or_exit_code}`));
+    }
+    if (itemData.suspected_cause) {
+      item.appendChild(el('div', { class: 'panel-sub' }, `疑似根因：${itemData.suspected_cause}`));
+    }
+    if (itemData.action_taken) {
+      item.appendChild(el('div', { class: 'panel-sub' }, `处置动作：${itemData.action_taken}`));
     }
     if (itemData.impact) {
       item.appendChild(el('div', { class: 'panel-sub' }, `可信度影响：${itemData.impact}`));
     }
-    const action = itemData.action || itemData.resolution;
-    if (action) {
-      item.appendChild(el('div', { class: 'panel-sub' }, `处置动作：${action}`));
+    if (itemData.invalidated_outputs) {
+      item.appendChild(el('div', { class: 'mono' }, `已作废产物：${itemData.invalidated_outputs}`));
     }
-    const meta = [itemData.timestamp || itemData.date, itemData.source].filter(Boolean).join(' · ');
+    if (itemData.notes) {
+      item.appendChild(el('div', { class: 'panel-sub' }, `备注：${itemData.notes}`));
+    }
+    const meta = [itemData.timestamp, itemData.source_file].filter(Boolean).join(' · ');
     if (meta) {
       item.appendChild(el('div', { class: 'mono' }, meta));
     }
@@ -1895,6 +2034,18 @@ function render(): void {
 
   const ov = state.overview;
   root.appendChild(renderTopbar(ov));
+
+  if (ov?.bound !== false && ov?.cards?.audits?.holdout_status === 'HOLDOUT_CONTAMINATION') {
+    const alarm = el('div', { class: 'status-banner error' });
+    alarm.appendChild(
+      el(
+        'span',
+        undefined,
+        '警告：检测到 HOLDOUT_CONTAMINATION（同一数据集 SHA-256 混用探索与确认运行），请立即停止并隔离污染实验！',
+      ),
+    );
+    root.appendChild(alarm);
+  }
 
   if (state.banner) {
     const b = el('div', { class: `status-banner ${state.banner.kind}` });
@@ -1940,7 +2091,7 @@ function render(): void {
   } else if (state.activeTab === 'audits') {
     root.appendChild(renderAuditsTab());
   } else if (state.activeTab === 'anomalies') {
-    root.appendChild(renderAnomaliesTab(ov));
+    root.appendChild(renderAnomaliesTab());
   }
 }
 
@@ -1964,12 +2115,14 @@ app.ontoolresult = (result) => {
     return;
   }
   const payload = extractPayload<DashboardOverview>(result);
-  if (payload) {
-    state.overview = payload;
-    state.details = {};
-    if (payload.tab && TAB_ITEMS.some((t) => t.key === payload.tab)) {
-      state.activeTab = payload.tab;
-    }
+  const unwrapped = unwrapDashboardPayload(payload);
+  if (unwrapped.snapshot) {
+    state.overview = unwrapped.snapshot;
+    state.details = unwrapped.details || {};
+    state.loadedTabs = {};
+  }
+  if (unwrapped.tab) {
+    state.activeTab = unwrapped.tab;
   }
   render();
   if (state.activeTab !== 'overview' && state.overview?.bound !== false) {

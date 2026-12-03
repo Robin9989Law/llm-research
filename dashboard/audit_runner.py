@@ -26,8 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from .collector import (
+    HOLDOUT_NAME_RE,
     MAX_FILE_BYTES,
     ProjectRootError,
+    _assert_no_symlinks_under,
+    _read_text_bounded,
     atomic_write_json,
     collect_holdout_status,
     ensure_within_root,
@@ -201,13 +204,23 @@ def scan_tex_includes_within_root(
     root_resolved: Path,
     visited: set[Path] | None = None,
     depth: int = 0,
+    *,
+    sealed_splits: set[str] | None = None,
 ) -> None:
-    """Recursively verify all \\input/\\include targets stay inside root_resolved."""
+    """Recursively verify all \\input/\\include targets (including comment lines) stay inside root_resolved and are not holdout paths."""
     if depth > 16:
         raise AuditValidationError(f"LaTeX include 嵌套过深: {tex_path}")
     if visited is None:
         visited = set()
-    resolved = ensure_within_root(tex_path, root_resolved, allow_missing=False)
+    try:
+        resolved = ensure_within_root(tex_path, root_resolved, allow_missing=False)
+    except ProjectRootError as exc:
+        raise AuditValidationError(f"LaTeX 文件路径不合法: {exc}") from exc
+
+    rel_self = resolved.relative_to(root_resolved).as_posix()
+    if is_holdout_path(rel_self, resolved, sealed_splits or set()):
+        raise AuditValidationError(f"安全红线拦截：禁止通过 LaTeX 读取 Holdout/盲测路径 ({rel_self})")
+
     if resolved in visited:
         return
     visited.add(resolved)
@@ -219,26 +232,26 @@ def scan_tex_includes_within_root(
     except OSError as exc:
         raise AuditValidationError(f"无法读取 LaTeX 文件 {resolved}: {exc}") from exc
 
-    stripped = LATEX_COMMENT_RE.sub(r"\1", raw_text)
-    for match in LATEX_INPUT_RE.finditer(stripped):
+    # Scan raw lines BEFORE any comment stripping (catches % REVIEWER: and all % comment lines)
+    for match in LATEX_INPUT_RE.finditer(raw_text):
         raw_target = match.group(2).strip()
         if not raw_target or "\x00" in raw_target or "\\" in raw_target:
             raise AuditValidationError(f"LaTeX \\input/\\include 目标非法: {raw_target!r}")
         t_path = Path(raw_target)
         if t_path.is_absolute():
-            # Any absolute target outside root_resolved is forbidden (and absolute inside root also validated)
             try:
                 abs_res = Path(os.path.abspath(os.fspath(t_path))).resolve(strict=False)
             except OSError as exc:
                 raise AuditValidationError(f"LaTeX include 路径无法解析: {raw_target}") from exc
             if not abs_res.is_relative_to(root_resolved):
                 raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
-            search_bases = [None]
+            search_bases: list[Path | None] = [None]
         else:
-            search_bases = [root_resolved]
+            search_bases = [resolved.parent]
             if resolved.parent != root_resolved:
-                search_bases.append(resolved.parent)
+                search_bases.append(root_resolved)
 
+        in_root_candidates: list[Path] = []
         for base in search_bases:
             cand_raw = t_path if base is None else base / t_path
             cands = [cand_raw] if cand_raw.suffix == ".tex" else [cand_raw.with_name(cand_raw.name + ".tex"), cand_raw]
@@ -249,11 +262,37 @@ def scan_tex_includes_within_root(
                     c_res = c_abs.resolve(strict=False)
                 except OSError as exc:
                     raise AuditValidationError(f"LaTeX include 目标解析失败: {raw_target}") from exc
-                if not c_abs.is_relative_to(root_resolved) or not c_res.is_relative_to(root_resolved):
-                    raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
-                if c_abs.exists():
+                if c_abs.is_relative_to(root_resolved) and c_res.is_relative_to(root_resolved):
+                    try:
+                        c_checked_maybe = ensure_within_root(c_abs, root_resolved, allow_missing=True)
+                    except ProjectRootError as exc:
+                        raise AuditValidationError(f"LaTeX \\input/\\include 目标路径不合法: {exc}") from exc
+                    rel_cand = c_checked_maybe.relative_to(root_resolved).as_posix()
+                    if is_holdout_path(rel_cand, c_checked_maybe, sealed_splits or set()):
+                        raise AuditValidationError(
+                            f"安全红线拦截：LaTeX \\input/\\include 禁止引用 Holdout/盲测路径 ({rel_cand})"
+                        )
+                    in_root_candidates.append(c_abs)
+                else:
+                    if c_abs.is_symlink() or c_abs.exists() or c_res.exists():
+                        raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
+
+        if not in_root_candidates:
+            raise AuditValidationError(f"LaTeX \\input/\\include 越界工作区: {raw_target}")
+
+        for c_abs in in_root_candidates:
+            if c_abs.exists():
+                try:
                     c_checked = ensure_within_root(c_abs, root_resolved, allow_missing=False)
-                    scan_tex_includes_within_root(c_checked, root_resolved, visited, depth + 1)
+                except ProjectRootError as exc:
+                    raise AuditValidationError(f"LaTeX \\input/\\include 目标路径不合法: {exc}") from exc
+                scan_tex_includes_within_root(
+                    c_checked,
+                    root_resolved,
+                    visited,
+                    depth + 1,
+                    sealed_splits=sealed_splits,
+                )
 
 
 def _normalize_key(k: str) -> str:
@@ -262,6 +301,33 @@ def _normalize_key(k: str) -> str:
     if k.startswith("-"):
         raise AuditValidationError(f"参数名不能带 '-' 前缀: {k!r}")
     return k.replace("_", "-")
+
+
+def _pick_default_check_holdout_sha256(ledger_path: Path) -> str:
+    """Read .research/holdout_access.jsonl and pick the last safe non-holdout SHA-256, else '0'*64."""
+    fallback = "0" * 64
+    text = _read_text_bounded(ledger_path)
+    if not text:
+        return fallback
+    picked: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line, parse_constant=_reject_nonfinite)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        sha = row.get("dataset_sha256")
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha.strip()):
+            continue
+        split = str(row.get("split") or "").strip()
+        if split and HOLDOUT_NAME_RE.search(split):
+            continue
+        picked = sha.strip().lower()
+    return picked or fallback
 
 
 def _build_audit_dataset_argv(
@@ -325,24 +391,41 @@ def _build_audit_dataset_argv(
         frac = _as_float(norm_args["min-stratum-frac"], "min-stratum-frac", min_val=0.0, max_val=1.0)
         argv.extend(["--min-stratum-frac", str(frac)])
 
+    ledger_path_for_check: Path | None = None
     if "holdout-ledger" in norm_args:
         lp = _as_path(
             norm_args["holdout-ledger"],
             "holdout-ledger",
             root_resolved,
             allow_missing=True,
-            block_holdout=False,
+            block_holdout=True,
+            sealed_splits=sealed_splits,
         )
+        rel_lp = lp.relative_to(root_resolved).as_posix()
+        if not (rel_lp == ".research/holdout_access.jsonl" or rel_lp.endswith("/.research/holdout_access.jsonl")):
+            raise AuditValidationError(
+                f"安全红线拦截：holdout-ledger 路径必须为 .research/holdout_access.jsonl（收到: {rel_lp}）"
+            )
+        ledger_path_for_check = lp
         argv.extend(["--holdout-ledger", os.fspath(lp)])
     elif check_holdout:
-        default_lp = ensure_within_root(".research/holdout_access.jsonl", root_resolved, allow_missing=True)
+        try:
+            default_lp = ensure_within_root(".research/holdout_access.jsonl", root_resolved, allow_missing=True)
+        except ProjectRootError as exc:
+            raise AuditValidationError(f"holdout-ledger 路径不合法: {exc}") from exc
+        ledger_path_for_check = default_lp
         argv.extend(["--holdout-ledger", os.fspath(default_lp)])
 
     if "dataset-file" in norm_args:
         if not check_holdout:
             raise AuditValidationError("--dataset-file 仅允许配合 --check-holdout 使用")
-        # In --check-holdout mode, audit_dataset only computes SHA-256 to check the ledger
-        dp = _as_path(norm_args["dataset-file"], "dataset-file", root_resolved, block_holdout=False)
+        dp = _as_path(
+            norm_args["dataset-file"],
+            "dataset-file",
+            root_resolved,
+            block_holdout=True,
+            sealed_splits=sealed_splits,
+        )
         argv.extend(["--dataset-file", os.fspath(dp)])
 
     if "dataset-sha256" in norm_args:
@@ -350,6 +433,10 @@ def _build_audit_dataset_argv(
         if not SHA256_RE.fullmatch(sha):
             raise AuditValidationError("dataset-sha256 必须是 64 位十六进制 SHA-256")
         argv.extend(["--dataset-sha256", sha.lower()])
+    elif check_holdout and "dataset-file" not in norm_args:
+        assert ledger_path_for_check is not None
+        auto_sha = _pick_default_check_holdout_sha256(ledger_path_for_check)
+        argv.extend(["--dataset-sha256", auto_sha])
 
     if not any(k in norm_args for k in ("input", "splits", "parallel")) and not check_holdout:
         raise AuditValidationError("audit_dataset 至少需要 input、splits、parallel 或 check-holdout=true")
@@ -414,7 +501,11 @@ def _build_audit_stats_argv(
         if "alpha" in norm_args:
             if isinstance(norm_args["alpha"], str):
                 a_str = _as_str(norm_args["alpha"], "alpha")
-                a_val = _as_float(float(a_str), "alpha", min_val=0.0, max_val=1.0, strict_min=True, strict_max=True)
+                try:
+                    parsed_alpha = float(a_str)
+                except ValueError as exc:
+                    raise AuditValidationError("参数 alpha 必须是有限数值") from exc
+                a_val = _as_float(parsed_alpha, "alpha", min_val=0.0, max_val=1.0, strict_min=True, strict_max=True)
                 argv.extend(["--alpha", a_str])
             else:
                 a_val = _as_float(norm_args["alpha"], "alpha", min_val=0.0, max_val=1.0, strict_min=True, strict_max=True)
@@ -502,6 +593,7 @@ def _build_audit_paper_argv(
     subcommand: str | None,
     raw_args: dict[str, Any],
     root_resolved: Path,
+    sealed_splits: set[str],
 ) -> tuple[list[str], str]:
     valid_subs = {
         "tex-sync",
@@ -554,16 +646,22 @@ def _build_audit_paper_argv(
             if required:
                 raise AuditValidationError(f"audit_paper {subcommand} 缺少必填参数: {key}")
             return
-        ps = _as_path_list(norm_args[key], key, root_resolved)
+        ps = _as_path_list(
+            norm_args[key],
+            key,
+            root_resolved,
+            block_holdout=True,
+            sealed_splits=sealed_splits,
+        )
         for p in ps:
             if p.suffix.lower() == ".tex":
-                scan_tex_includes_within_root(p, root_resolved)
+                scan_tex_includes_within_root(p, root_resolved, sealed_splits=sealed_splits)
         argv.append(f"--{key}")
         argv.extend(os.fspath(p) for p in ps)
 
     if subcommand == "tex-sync":
         if "metrics" in norm_args:
-            argv.extend(["--metrics", os.fspath(_as_path(norm_args["metrics"], "metrics", root_resolved))])
+            argv.extend(["--metrics", os.fspath(_as_path(norm_args["metrics"], "metrics", root_resolved, block_holdout=True, sealed_splits=sealed_splits))])
         _add_tex_list("tex-files", required=True)
         if "decimals" in norm_args:
             argv.extend(["--decimals", str(_as_int(norm_args["decimals"], "decimals", min_val=0, max_val=12))])
@@ -580,7 +678,7 @@ def _build_audit_paper_argv(
     elif subcommand == "bib-check":
         if "bib" not in norm_args:
             raise AuditValidationError("audit_paper bib-check 缺少必填参数: bib")
-        argv.extend(["--bib", os.fspath(_as_path(norm_args["bib"], "bib", root_resolved))])
+        argv.extend(["--bib", os.fspath(_as_path(norm_args["bib"], "bib", root_resolved, block_holdout=True, sealed_splits=sealed_splits))])
         _add_tex_list("tex-files", required=False)
         verify_doi = _as_bool(norm_args["verify-doi"], "verify-doi") if "verify-doi" in norm_args else False
         has_fixture = "offline-fixture" in norm_args and norm_args["offline-fixture"] is not None
@@ -589,7 +687,7 @@ def _build_audit_paper_argv(
         if verify_doi:
             argv.append("--verify-doi")
         if has_fixture:
-            argv.extend(["--offline-fixture", os.fspath(_as_path(norm_args["offline-fixture"], "offline-fixture", root_resolved))])
+            argv.extend(["--offline-fixture", os.fspath(_as_path(norm_args["offline-fixture"], "offline-fixture", root_resolved, block_holdout=True, sealed_splits=sealed_splits))])
         if "timeout" in norm_args:
             argv.extend(["--timeout", str(_as_float(norm_args["timeout"], "timeout", min_val=0.0, max_val=10.0, strict_min=True))])
         if norm_args.get("strict") is not None and _as_bool(norm_args["strict"], "strict"):
@@ -598,8 +696,8 @@ def _build_audit_paper_argv(
     elif subcommand == "svg-check":
         if "metrics" not in norm_args or "svg-files" not in norm_args:
             raise AuditValidationError("audit_paper svg-check 需要 metrics 和 svg-files")
-        argv.extend(["--metrics", os.fspath(_as_path(norm_args["metrics"], "metrics", root_resolved))])
-        svgs = _as_path_list(norm_args["svg-files"], "svg-files", root_resolved)
+        argv.extend(["--metrics", os.fspath(_as_path(norm_args["metrics"], "metrics", root_resolved, block_holdout=True, sealed_splits=sealed_splits))])
+        svgs = _as_path_list(norm_args["svg-files"], "svg-files", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
         argv.append("--svg-files")
         argv.extend(os.fspath(p) for p in svgs)
         if "tol" in norm_args:
@@ -610,7 +708,7 @@ def _build_audit_paper_argv(
     elif subcommand == "svg-layout-check":
         if "svg-files" not in norm_args:
             raise AuditValidationError("audit_paper svg-layout-check 需要 svg-files")
-        svgs = _as_path_list(norm_args["svg-files"], "svg-files", root_resolved)
+        svgs = _as_path_list(norm_args["svg-files"], "svg-files", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
         argv.append("--svg-files")
         argv.extend(os.fspath(p) for p in svgs)
         for fk in ("max-width-mm", "min-font-pt", "max-font-pt"):
@@ -622,7 +720,7 @@ def _build_audit_paper_argv(
     elif subcommand == "pdf-text-check":
         if "pdf-files" not in norm_args:
             raise AuditValidationError("audit_paper pdf-text-check 需要 pdf-files")
-        pdfs = _as_path_list(norm_args["pdf-files"], "pdf-files", root_resolved)
+        pdfs = _as_path_list(norm_args["pdf-files"], "pdf-files", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
         argv.append("--pdf-files")
         argv.extend(os.fspath(p) for p in pdfs)
         for fk in ("min-font-pt", "max-font-pt"):
@@ -636,7 +734,7 @@ def _build_audit_paper_argv(
     elif subcommand == "fig-lint":
         if "py-files" not in norm_args:
             raise AuditValidationError("audit_paper fig-lint 需要 py-files")
-        pys = _as_path_list(norm_args["py-files"], "py-files", root_resolved)
+        pys = _as_path_list(norm_args["py-files"], "py-files", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
         argv.append("--py-files")
         argv.extend(os.fspath(p) for p in pys)
         if norm_args.get("strict") is not None and _as_bool(norm_args["strict"], "strict"):
@@ -666,6 +764,7 @@ def _build_audit_paper_card_argv(
     subcommand: str | None,
     raw_args: dict[str, Any],
     root_resolved: Path,
+    sealed_splits: set[str],
 ) -> tuple[list[str], None]:
     if subcommand:
         raise AuditValidationError("audit_paper_card 不接受 subcommand")
@@ -680,14 +779,14 @@ def _build_audit_paper_card_argv(
         if req not in norm_args:
             raise AuditValidationError(f"audit_paper_card 缺少必填参数: {req}")
 
-    note_p = _as_path(norm_args["note"], "note", root_resolved)
+    note_p = _as_path(norm_args["note"], "note", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
     mode = _as_str(norm_args["mode"], "mode")
     if mode not in {"page-grounded", "structure-grounded", "source-limited"}:
         raise AuditValidationError("mode 必须是 page-grounded / structure-grounded / source-limited 之一")
 
     argv = ["--note", os.fspath(note_p), "--mode", mode]
     if "manifest" in norm_args and norm_args["manifest"] is not None:
-        mp = _as_path(norm_args["manifest"], "manifest", root_resolved)
+        mp = _as_path(norm_args["manifest"], "manifest", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
         argv.extend(["--manifest", os.fspath(mp)])
     if norm_args.get("strict") is not None and _as_bool(norm_args["strict"], "strict"):
         argv.append("--strict")
@@ -699,6 +798,7 @@ def _build_audit_rebuttal_argv(
     subcommand: str | None,
     raw_args: dict[str, Any],
     root_resolved: Path,
+    sealed_splits: set[str],
 ) -> tuple[list[str], None]:
     if subcommand:
         raise AuditValidationError("audit_rebuttal 不接受 subcommand")
@@ -713,15 +813,15 @@ def _build_audit_rebuttal_argv(
         if req not in norm_args:
             raise AuditValidationError(f"audit_rebuttal 缺少必填参数: {req}")
 
-    resp_p = _as_path(norm_args["response"], "response", root_resolved)
-    manu_p = _as_path(norm_args["manuscript"], "manuscript", root_resolved)
-    scan_tex_includes_within_root(resp_p, root_resolved)
-    scan_tex_includes_within_root(manu_p, root_resolved)
+    resp_p = _as_path(norm_args["response"], "response", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
+    manu_p = _as_path(norm_args["manuscript"], "manuscript", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
+    scan_tex_includes_within_root(resp_p, root_resolved, sealed_splits=sealed_splits)
+    scan_tex_includes_within_root(manu_p, root_resolved, sealed_splits=sealed_splits)
 
     argv = ["--response", os.fspath(resp_p), "--manuscript", os.fspath(manu_p)]
     if "redline" in norm_args and norm_args["redline"] is not None:
-        red_p = _as_path(norm_args["redline"], "redline", root_resolved)
-        scan_tex_includes_within_root(red_p, root_resolved)
+        red_p = _as_path(norm_args["redline"], "redline", root_resolved, block_holdout=True, sealed_splits=sealed_splits)
+        scan_tex_includes_within_root(red_p, root_resolved, sealed_splits=sealed_splits)
         argv.extend(["--redline", os.fspath(red_p)])
     if "expected-comments" in norm_args and norm_args["expected-comments"] is not None:
         argv.extend(["--expected-comments", str(_as_int(norm_args["expected-comments"], "expected-comments", min_val=1))])
@@ -741,15 +841,32 @@ def _truncate_text(raw: str, max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[str, bo
     return truncated, True
 
 
-def _append_audit_history(data_dir: Path, root_resolved: Path, entry: dict[str, Any]) -> None:
+def _cache_audit_report(
+    data_dir: Path,
+    root_resolved: Path,
+    auditor: str,
+    subcommand: str | None,
+    result: dict[str, Any],
+) -> Path:
+    data_dir_resolved = Path(os.path.abspath(os.fspath(data_dir)))
     ws_id = workspace_hash(root_resolved)
-    audits_dir = data_dir / "projects" / ws_id / "audits"
-    if audits_dir.exists() and audits_dir.is_symlink():
-        return
-    audits_dir.mkdir(parents=True, exist_ok=True)
+    cache_name = f"{auditor}__{subcommand}.json" if auditor == "audit_paper" and subcommand else f"{auditor}.json"
+    target_cache = data_dir_resolved / "projects" / ws_id / "audits" / cache_name
+    _assert_no_symlinks_under(data_dir_resolved, target_cache)
+    atomic_write_json(data_dir_resolved, target_cache, result)
+    return target_cache
+
+
+def _append_audit_history(data_dir: Path, root_resolved: Path, entry: dict[str, Any]) -> None:
+    data_dir_resolved = Path(os.path.abspath(os.fspath(data_dir)))
+    ws_id = workspace_hash(root_resolved)
+    audits_dir = data_dir_resolved / "projects" / ws_id / "audits"
     hist_file = audits_dir / "history.jsonl"
-    if hist_file.exists() and hist_file.is_symlink():
-        return
+    if not hist_file.is_relative_to(data_dir_resolved):
+        raise ValueError("History path must reside inside data_dir")
+    _assert_no_symlinks_under(data_dir_resolved, hist_file)
+    audits_dir.mkdir(parents=True, exist_ok=True)
+    _assert_no_symlinks_under(data_dir_resolved, hist_file)
     line = json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n"
     with hist_file.open("a", encoding="utf-8") as f:
         f.write(line)
@@ -785,11 +902,11 @@ def run_cpu_audit(
     elif auditor == "audit_stats":
         argv_tail, norm_sub = _build_audit_stats_argv(subcommand, raw_args, root_resolved, sealed_splits)
     elif auditor == "audit_paper":
-        argv_tail, norm_sub = _build_audit_paper_argv(subcommand, raw_args, root_resolved)
+        argv_tail, norm_sub = _build_audit_paper_argv(subcommand, raw_args, root_resolved, sealed_splits)
     elif auditor == "audit_paper_card":
-        argv_tail, norm_sub = _build_audit_paper_card_argv(subcommand, raw_args, root_resolved)
+        argv_tail, norm_sub = _build_audit_paper_card_argv(subcommand, raw_args, root_resolved, sealed_splits)
     elif auditor == "audit_rebuttal":
-        argv_tail, norm_sub = _build_audit_rebuttal_argv(subcommand, raw_args, root_resolved)
+        argv_tail, norm_sub = _build_audit_rebuttal_argv(subcommand, raw_args, root_resolved, sealed_splits)
     else:
         raise AuditValidationError(f"不支持的审计脚本: {auditor!r}")
 
@@ -853,26 +970,29 @@ def run_cpu_audit(
 
     # Atomically cache valid audit reports (RC 0 or RC 1) under ${PLUGIN_DATA}
     if ok:
-        ws_id = workspace_hash(root_resolved)
-        target_cache = dd / "projects" / ws_id / "audits" / f"{auditor}.json"
-        atomic_write_json(dd, target_cache, result)
-        passed_flag = parsed_report.get("passed") if isinstance(parsed_report, dict) else (proc.returncode == 0)
-        v_cnt = len(parsed_report.get("violations", [])) if isinstance(parsed_report, dict) and isinstance(parsed_report.get("violations"), list) else (0 if passed_flag else 1)
-        w_cnt = len(parsed_report.get("warnings", [])) if isinstance(parsed_report, dict) and isinstance(parsed_report.get("warnings"), list) else 0
-        _append_audit_history(
-            dd,
-            root_resolved,
-            {
-                "timestamp": ts,
-                "auditor": auditor,
-                "subcommand": norm_sub,
-                "status": "pass" if passed_flag and w_cnt == 0 else ("warn" if passed_flag else "fail"),
-                "passed": bool(passed_flag),
-                "returncode": proc.returncode,
-                "violations_count": v_cnt,
-                "warnings_count": w_cnt,
-            },
-        )
-        result["cached_path"] = os.fspath(target_cache)
+        try:
+            target_cache = _cache_audit_report(dd, root_resolved, auditor, norm_sub, result)
+            passed_flag = parsed_report.get("passed") if isinstance(parsed_report, dict) else (proc.returncode == 0)
+            v_cnt = len(parsed_report.get("violations", [])) if isinstance(parsed_report, dict) and isinstance(parsed_report.get("violations"), list) else (0 if passed_flag else 1)
+            w_cnt = len(parsed_report.get("warnings", [])) if isinstance(parsed_report, dict) and isinstance(parsed_report.get("warnings"), list) else 0
+            label = f"{auditor}:{norm_sub}" if norm_sub else auditor
+            _append_audit_history(
+                dd,
+                root_resolved,
+                {
+                    "timestamp": ts,
+                    "auditor": auditor,
+                    "subcommand": norm_sub,
+                    "label": label,
+                    "status": "pass" if passed_flag and w_cnt == 0 else ("warn" if passed_flag else "fail"),
+                    "passed": bool(passed_flag),
+                    "returncode": proc.returncode,
+                    "violations_count": v_cnt,
+                    "warnings_count": w_cnt,
+                },
+            )
+            result["cached_path"] = os.fspath(target_cache)
+        except OSError as exc:
+            raise AuditValidationError(f"缓存或历史记录写入被拒绝: {exc}") from exc
 
     return result

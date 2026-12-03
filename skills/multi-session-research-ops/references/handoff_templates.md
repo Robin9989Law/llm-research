@@ -412,3 +412,18 @@ Reuse Guarantee:
 - action_taken: `<quarantine_oom_halve_or_fix_applied>`
 - invalidated_outputs: `<exact_paths_quarantined_and_blocked_from_resume>`
 ```
+
+---
+
+## (h) 省 Token 锚点交接短模板 (Anchor-Only Brief)
+
+跨会话或子任务交接只传精确锚点（`commit SHA` / `file:line` / 实测命令与计数），严禁整段抄送源码或长日志；动笔前先花 3 秒实读真实源码参数再派活：
+
+```text
+[ANCHOR-ONLY BRIEF] Lane: <FAST_LOCAL | LIGHT_POST_CHECK | FULL_BLIND_GATE>
+Target Anchor: `<commit_sha_or_branch>` | `<path/to/file.py>:<Lstart>-<Lend>`
+Verified Params / Config: `<exact_symbol_or_cli_flags_read_from_source>`
+Change Summary (<=3 lines): <concise_diff_intent_without_pasting_full_file>
+Post-Edit Check Cmd & Count: `<exact_cmd>` -> `<passed>/<total> passed, <failed> failed, <skipped> skipped`
+Next Action / Gate: <local_closeout | post_fix_review | Stage_N_gate>
+```

@@ -1,12 +1,7 @@
 ---
 name: multi-session-research-ops
 description: >-
-  Orchestrates closed-loop multi-session ML/LLM research execution across a
-  Main Coordinator (delegating code edits to subagents and answering the user),
-  an Independent Blind Reviewer session, and a Remote GPU Executor session.
-  Use when running multi-session research pipelines, enforcing plan/code/smoke
-  review gates via send_message, issuing HOLD/STOP & FIX recoveries, or
-  prioritizing GPU-unblocking audits under LLM-research.
+  编排主控、独立盲审与 GPU 执行三会话闭环科研：通过 send_message 严格执行门禁审查、快/轻/全三档分流、HOLD/STOP & FIX 止损恢复与省 Token 锚点交接，杜绝自审与盲目烧卡。
 ---
 
 # Multi-Session Research Orchestration Ops
@@ -159,3 +154,12 @@ When a remote GPU node is provisioned and awaiting review on the pending branch 
   1. **P0 (Blocking Compute / Gate Fixes)**: Fixing `STOP & FIX` bugs, running Smoke/Full runs (preempting any Safe Review-Window GPU Prep cleanly on `GO_SMOKE` / `GO_FULL`), or submitting blocking `commit SHA` audits to unblock provisioned GPUs.
   2. **P1 (Pre-Sync / Safe Review-Window GPU Prep)**: `0-GPU Pre-Sync`, Safe Review-Window GPU Prep (`评审等待期防显卡空转`: cache warmup, dummy hardware VRAM/KV-cache probes, and already-`GO`-locked independent upstream/baseline runs), environment prep, and independent experiment branches.
   3. **P2 (Non-Blocking Housekeeping)**: Documentation polish, UI/tooling tasks, or historical audits (do not delay P0 dispatch or interrupt active P0 gates).
+
+## 5. 省 Token 与降往返分级流程
+
+1. **三档车道分流（按风险定审级，不搞一刀切）**：
+   - **快车道（免盲审）**：纯 UI、文案整理或非核心单测，本地跑通验证直接闭环，不惊动独立盲审会话；
+   - **轻审车道（省前审）**：边界明确的小补丁或局部修 Bug，跳过 Stage-0 方案锁，改完跑通 `0-compute` 验证后直接送复核；
+   - **全套双盲（必走全门禁）**：核心架构、防泄露、GPU 烧钱主跑与统计口径改动，必须走完 Stage-0 `GO_PLAN` 与全套门禁终审。
+2. **动笔前 3 秒先摸真源码参数**：出方案或派活前，先实读目标函数签名、配置字段与真实报错行号，从源头压掉因猜错参数引发的 `REVISE_PLAN` 返工轮。
+3. **只传锚点不抄全文 + 轻活轻模型 + 及时清窗**：跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。

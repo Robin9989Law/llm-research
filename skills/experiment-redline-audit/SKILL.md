@@ -1,12 +1,7 @@
 ---
 name: experiment-redline-audit
 description: >-
-  Runs an adversarial, red-first scientific audit of ML/LLM experiment code,
-  verifiers, baselines, and result summaries to catch data leakage, unfair
-  baselines, post-hoc overfitting, and statistical flaws. Use before launching
-  compute/GPU runs, after modifying evaluation or algorithm code, before writing
-  claims into a paper or report, or whenever the user asks for a strict/redline
-  experiment audit.
+  在烧卡跑实验或写论文前，对 ML/LLM 代码、统计口径、数据集（含 Holdout 隔离）、理论反例证人及 LaTeX/BibTeX/SVG/PDF 一致性做对抗式红线审查，严防泄露、伪基线与过拟合。
 ---
 
 # Experiment Redline Audit

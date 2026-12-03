@@ -590,8 +590,9 @@ def test_skill_governance_templates_and_hygiene():
 
     assert len(lines) <= 180, f"SKILL.md exceeded 180 lines: {len(lines)}"
     assert fm["name"] == "mock-review-and-rebuttal"
-    desc_words = len(fm["description"].split())
-    assert desc_words <= 60, f"SKILL.md description exceeded 60 EN words: {desc_words}"
+    desc = fm["description"]
+    assert desc, "SKILL.md description must not be empty"
+    assert len(desc) <= 150, f"SKILL.md description exceeded 150 chars ({len(desc)}): {desc}"
 
     # Required governance & anti-fabrication markers
     for doc in (skill_text, playbook_text):

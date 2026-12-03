@@ -29,6 +29,7 @@ if ! [ "${REPO_ROOT}" -ef "${PLUGIN_DST}" ]; then
     --exclude='.DS_Store' \
     "${REPO_ROOT}/" "${PLUGIN_DST}/"
   echo "Installed plugin to ${PLUGIN_DST}"
+  echo "Tip: If updating an active session, refresh 'llm-research_dashboard' in Antigravity's MCP Servers settings."
 else
   echo "Plugin already running from ${PLUGIN_DST}"
 fi

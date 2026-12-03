@@ -1,25 +1,25 @@
 {
   "name": "llm-research",
-  "displayName": "LLM-research",
-  "version": "0.11.0",
+  "displayName": "LLM 科研全流程严选",
+  "version": "0.12.0",
   "logo": "assets/logo.png",
-  "description": "End-to-end ML/LLM research discipline toolkit: literature novelty & framing audits, pre-compute experiment redline & statistical/figure audits, multi-account Colab GPU execution & reusable precomputation, multi-session closed-loop orchestration, .tex manuscript polishing, and mutually blind mock review & rebuttal packages.",
+  "description": "面向 ML/LLM 科研的端到端防坑与审计工具包：涵盖 6 个分阶段专职技能、5 个零依赖 Python 标准库体检脚本、显卡指纹隔离预计算、右侧栏中文科研驾驶舱看板（MCP App），以及投稿前 3 路模拟审稿与互盲返修打包。",
   "repository": "https://github.com/Robin9989Law/llm-research",
   "keywords": [
-    "research",
+    "llm-research",
     "ml",
     "llm",
-    "novelty",
-    "audit",
-    "experiments",
-    "rigor",
-    "paper-writing",
-    "rebuttal",
-    "latex"
+    "科研审计",
+    "实验红线",
+    "显卡预计算",
+    "论文润色",
+    "模拟审稿",
+    "科研看板",
+    "mcp-app"
   ],
   "suggestedPrompts": [
-    "Start a new ML/LLM research project: set up Notion tracking, run adversarial literature search, primary-text reading, and novelty & framing audits",
-    "Run a pre-compute redline audit on my experiment pipeline, stats, and GPU execution plan before launching GPUs",
-    "Polish my .tex manuscript, run figure/BibTeX/DOI/consistency audits, or run 3-reviewer mock peer review and mutually blind rebuttal checks"
+    "开题查新与精读审计：按先查后断原则搜索撞车文献、核验精读卡并做立题逻辑体检",
+    "实验上卡前红线体检：检查数据零泄露、统计功效、显卡指纹预计算方案与五维泛化披露",
+    "打开科研驾驶舱看板，或推进 .tex 论文一致性体检与 3 路模拟审稿返修打包"
   ]
 }

@@ -1,11 +1,7 @@
 ---
 name: mock-review-and-rebuttal
 description: >-
-  Runs pre-submission mock peer review (three isolated review angles plus
-  forensic numerical audit) and drafts mutually blind rebuttal packages with
-  anti-fabrication firewalls and LaTeX consistency verification. Use only for
-  pre-submission mock review and journal/conference rebuttal; never replaces
-  experiment-phase Blind Reviewer.
+  执行投稿前模拟审稿（三视角隔离评审＋数值核查）与互盲 LaTeX Rebuttal 回复包核验，内置防编造与文本一致性检查。仅用于投稿前模拟审稿与返修，绝不替代实验阶段独立盲审。
 ---
 
 # Mock Review and Rebuttal

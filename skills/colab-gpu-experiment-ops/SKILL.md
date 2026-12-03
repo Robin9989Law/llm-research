@@ -1,12 +1,7 @@
 ---
 name: colab-gpu-experiment-ops
 description: >-
-  Executes the user's preferred ML/LLM experiment execution workflow and
-  multi-account Google Colab GPU operations (MCP + colab CLI state isolation,
-  G4/A100/H100 provisioning, >=80% utilization tuning, Blackwell FP64 vs A100
-  TTFT hardware isolation, 25-min daemon keep-alive, 24h pre-reclaim backup,
-  and cross-session handoff). Use whenever launching, monitoring, optimizing,
-  backing up, or handing off remote Colab/GPU experiments under LLM-research.
+  执行 LLM-research 多账号 Google Colab GPU 实验流：含 G4/A100/H100 调度、>=80% 利用率调优、25 分钟保活、24 小时防回收备份、跨会话交接及评审等待期可复用指纹预计算。适用于远程跑卡、监控与交接。
 ---
 
 # Colab 显卡与实验执行操作手册

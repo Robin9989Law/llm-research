@@ -11,7 +11,8 @@ import json
 import math
 import random
 import re
-from typing import Any, Callable, NoReturn, Sequence
+import sys
+from typing import Any, Callable, Iterable, NoReturn, Sequence
 
 
 class GoldAccessTrap(dict):
@@ -31,6 +32,8 @@ class GoldAccessTrap(dict):
         _reads: list[str] | None = None,
         _path: str = "",
     ):
+        if isinstance(protected_keys, str):
+            raise TypeError("protected_keys must be a sequence of key strings, not a bare str")
         self.protected = set(protected_keys)
         self.reads: list[str] = _reads if _reads is not None else []
         self._path = _path
@@ -88,6 +91,52 @@ class GoldAccessTrap(dict):
     def __setitem__(self, key: str, value: Any) -> None:
         super().__setitem__(key, self._wrap(value, self._child_path(key)))
 
+    def __delitem__(self, key: str) -> None:
+        self._hit(key)
+        super().__delitem__(key)
+
+    def _merge_mapping(self, items: Iterable[tuple[Any, Any]]) -> None:
+        for k, v in items:
+            if super().__contains__(k):
+                self._hit(k)
+            super().__setitem__(k, self._wrap(v, self._child_path(k)))
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        if len(args) > 1:
+            raise TypeError(f"update expected at most 1 argument, got {len(args)}")
+        items: list[tuple[Any, Any]] = []
+        if args:
+            arg = args[0]
+            if isinstance(arg, GoldAccessTrap):
+                arg._record_all_protected()
+            if hasattr(arg, "keys"):
+                for k in arg.keys():
+                    items.append((k, arg[k]))
+            else:
+                for k, v in arg:
+                    items.append((k, v))
+        for k, v in kwargs.items():
+            items.append((k, v))
+        self._merge_mapping(items)
+
+    def __ior__(self, other: Any) -> GoldAccessTrap:
+        if isinstance(other, GoldAccessTrap):
+            other._record_all_protected()
+        if hasattr(other, "keys"):
+            items = [(k, other[k]) for k in other.keys()]
+        else:
+            try:
+                it = iter(other)
+            except TypeError:
+                return NotImplemented
+            items = [(k, v) for k, v in it]
+        self._merge_mapping(items)
+        return self
+
+    def clear(self) -> None:
+        self._record_all_protected()
+        super().clear()
+
     def get(self, key: str, default: Any = None) -> Any:
         self._hit(key)
         return super().get(key, default)
@@ -141,6 +190,11 @@ class GoldAccessTrap(dict):
             self._hit(k)
             yield k
 
+    def __reversed__(self):
+        for k in super().__reversed__():
+            self._hit(k)
+            yield k
+
     def __str__(self) -> str:
         self._record_all_protected()
         return super().__str__()
@@ -189,6 +243,7 @@ THINK_PARSER_CASES: list[tuple[str, str | None]] = [
     ("The answer is A good approximation, so choose C.", None),  # Do not match prose "A good"
     ("<think>Outer <think>inner B</think> still thinking</think>\nAnswer: C", "C"),  # Nested closed think blocks
     ("<think>Outer <think>inner</think> unclosed outer\nAnswer: B", None),  # Nested unclosed truncation must fail
+    ('<think type="cot">inner</think>\nAnswer: C', "C"),  # Attributes in think tag
 ]
 
 # Separate boundary cases for prompts prefilled inside an open `<think>` block (`depth >= 1`).
@@ -200,14 +255,43 @@ PREFILLED_THINK_PARSER_CASES: list[tuple[str, str | None]] = [
 ]
 
 
-def check_parser_redlines(parse_fn: Callable[[str], tuple[str | None, str]]) -> None:
-    """Run THINK_PARSER_CASES against a project's ``parse_fn(text) -> (pred, reason)``."""
+def check_parser_redlines(
+    parse_fn: Callable[[str], tuple[str | None, str]],
+    cases: Sequence[tuple[str, str | None]] = THINK_PARSER_CASES,
+) -> None:
+    """Run parser redline cases against a project's ``parse_fn(text) -> (pred, reason)``."""
     failures = []
-    for text, expected in THINK_PARSER_CASES:
+    for text, expected in cases:
         got, reason = parse_fn(text)
         if got != expected:
             failures.append((text, expected, got, reason))
     assert not failures, f"Parser redline failures: {failures}"
+
+
+def check_prefilled_parser_redlines(
+    parse_fn: Callable[[str], tuple[str | None, str]],
+    cases: Sequence[tuple[str, str | None]] = PREFILLED_THINK_PARSER_CASES,
+) -> None:
+    """Run prefilled open-``<think>`` cases against ``parse_fn(text) -> (pred, reason)``."""
+    check_parser_redlines(parse_fn, cases=cases)
+
+
+def _require_bool_passed(verdict: Any, label: str) -> bool:
+    assert isinstance(verdict, dict), f"{label} verdict must be a dict, got {type(verdict).__name__}"
+    assert "passed" in verdict, f"{label} verdict missing required 'passed' key: {verdict}"
+    passed = verdict["passed"]
+    np_mod = sys.modules.get("numpy")
+    bool_types: tuple[type, ...] = (
+        (bool, np_mod.bool_) if np_mod is not None and hasattr(np_mod, "bool_") else (bool,)
+    )
+    if not isinstance(passed, bool_types):
+        cls = type(passed)
+        if not (cls.__module__ == "numpy" and cls.__name__ in ("bool_", "bool")):
+            raise AssertionError(
+                f"{label} verdict['passed'] must be bool or numpy.bool_, "
+                f"got {type(passed).__name__}: {passed!r}"
+            )
+    return bool(passed)
 
 
 def dual_counterexample_gate_check(
@@ -227,18 +311,22 @@ def dual_counterexample_gate_check(
     """
     if n_null_trials < 1:
         raise ValueError(f"n_null_trials must be >= 1, got {n_null_trials}")
+    if not (0.0 <= max_false_positive_rate <= 1.0):
+        raise ValueError(
+            f"max_false_positive_rate must be in [0.0, 1.0], got {max_false_positive_rate}"
+        )
 
     pos_verdict = evaluate_fn(make_extreme_positive_rows())
-    assert "passed" in pos_verdict and bool(pos_verdict["passed"]) is True, (
+    assert _require_bool_passed(pos_verdict, "extreme_positive") is True, (
         f"Gate missed extreme positive case: {pos_verdict}"
     )
 
     rng = random.Random(seed)
     null_passes = 0
-    for _ in range(n_null_trials):
+    for trial_idx in range(n_null_trials):
         trial_rng = random.Random(rng.randrange(10**9))
         verdict = evaluate_fn(make_paired_null_rows(trial_rng))
-        null_passes += int(bool(verdict.get("passed")))
+        null_passes += int(_require_bool_passed(verdict, f"paired_null[{trial_idx}]"))
     fpr = null_passes / n_null_trials
     assert fpr <= max_false_positive_rate, (
         f"Gate false-positive rate too high under paired null: {null_passes}/{n_null_trials} ({fpr:.1%})"
@@ -269,30 +357,55 @@ def check_prompt_examples_valid_json(
                         f"Invalid embedded JSON example at prompt[{idx}] block[{block_idx}]: {exc}"
                     ) from exc
     else:
-        open_re = re.compile(r"```json(?=$|\s)", re.IGNORECASE)
+        open_line_re = re.compile(r"^[ \t]*```[jJ][sS][oO][nN][ \t]*$")
+        close_line_re = re.compile(r"^[ \t]*```[ \t]*$")
+        inline_re = re.compile(r"^[ \t]*```[jJ][sS][oO][nN][ \t]+(.+)[ \t]*```[ \t]*$")
+        other_open_re = re.compile(r"^[ \t]*```[a-zA-Z0-9_-]+[ \t]*$")
         for idx, prompt in enumerate(prompts):
-            pos = 0
             block_idx = 0
-            while True:
-                match = open_re.search(prompt, pos)
-                if match is None:
-                    break
-                content_start = match.end()
-                close_idx = prompt.find("```", content_start)
-                if close_idx == -1:
-                    raise AssertionError(
-                        f"Unclosed ```json fence at prompt[{idx}] block[{block_idx}] (offset {match.start()})"
-                    )
-                raw_block = prompt[content_start:close_idx].strip()
-                total_blocks += 1
-                try:
-                    json.loads(raw_block, parse_constant=_reject_nonfinite_json_constant)
-                except Exception as exc:
-                    raise AssertionError(
-                        f"Invalid embedded JSON example at prompt[{idx}] block[{block_idx}]: {exc}"
-                    ) from exc
-                block_idx += 1
-                pos = close_idx + 3
+            in_block = False
+            open_lineno = 0
+            buf: list[str] = []
+            for lineno, line in enumerate(prompt.splitlines(), start=1):
+                if not in_block:
+                    inline_match = inline_re.match(line)
+                    if inline_match is not None:
+                        raw_block = inline_match.group(1).strip()
+                        total_blocks += 1
+                        try:
+                            json.loads(raw_block, parse_constant=_reject_nonfinite_json_constant)
+                        except Exception as exc:
+                            raise AssertionError(
+                                f"Invalid embedded JSON example at prompt[{idx}] block[{block_idx}]: {exc}"
+                            ) from exc
+                        block_idx += 1
+                    elif open_line_re.match(line):
+                        in_block = True
+                        open_lineno = lineno
+                        buf = []
+                else:
+                    if close_line_re.match(line):
+                        raw_block = "\n".join(buf).strip()
+                        total_blocks += 1
+                        try:
+                            json.loads(raw_block, parse_constant=_reject_nonfinite_json_constant)
+                        except Exception as exc:
+                            raise AssertionError(
+                                f"Invalid embedded JSON example at prompt[{idx}] block[{block_idx}]: {exc}"
+                            ) from exc
+                        block_idx += 1
+                        in_block = False
+                        buf = []
+                    elif other_open_re.match(line):
+                        raise AssertionError(
+                            f"Unclosed ```json fence at prompt[{idx}] block[{block_idx}] (line {open_lineno})"
+                        )
+                    else:
+                        buf.append(line)
+            if in_block:
+                raise AssertionError(
+                    f"Unclosed ```json fence at prompt[{idx}] block[{block_idx}] (line {open_lineno})"
+                )
 
     if require_at_least_one:
         assert total_blocks > 0, "Expected at least one embedded JSON example across prompts, found 0"
@@ -322,17 +435,24 @@ def check_prompt_no_gold_leak(
     text_key: str = "prompt",
     forbidden_key: str = "forbidden_substrings",
     min_token_len: int = 1,
+    allow_empty: bool = False,
+    require_forbidden_key: bool = True,
 ) -> None:
     """Assert no protected gold answer or optimal-value string appears in rendered prompts.
 
     ``forbidden_key`` values may be ``None``, scalar ``int``/``float``/``str``,
     nested ``dict`` (values inspected recursively; keys ignored), or a sequence/set.
     Matches are whitespace-normalized and case-folded (plus comma-stripped numeric
-    comparison), skipping tokens shorter than ``min_token_len`` (default ``1``).
+    comparison, e.g. ``1000.0`` vs ``"1,000.0"``). Tokens shorter than
+    ``min_token_len`` (default ``1``) are skipped; pass ``min_token_len=2`` when
+    prompts list single-letter MCQ choices and ``forbidden_key`` contains single letters.
     """
+    assert allow_empty or prompt_records, "prompt_records must not be empty unless allow_empty=True"
     leaks: list[tuple[int, str]] = []
-    numeric_re = re.compile(r"[-+]?[\d,]+(?:\.\d+)?")
+    numeric_re = re.compile(r"[-+]?\d+(?:,\d+)*(?:\.\d+)?")
     for idx, rec in enumerate(prompt_records):
+        if require_forbidden_key:
+            assert forbidden_key in rec, f"prompt_records[{idx}] missing required {forbidden_key!r} key"
         rendered = str(rec[text_key])
         norm_rendered = re.sub(r"\s+", " ", rendered).strip().casefold()
         norm_rendered_nocomma = re.sub(r"(?<=\d),(?=\d)", "", norm_rendered)
@@ -381,10 +501,14 @@ def check_resume_idempotency(
     *,
     key_fn: Callable[[dict[str, Any]], Any],
     ignore_keys: Sequence[str] = (),
+    allow_empty: bool = False,
 ) -> None:
     """Assert interrupted + ``--resume`` execution matches an uninterrupted full run."""
+    if isinstance(ignore_keys, str):
+        raise TypeError("ignore_keys must be a sequence of key strings, not a bare str")
     full_rows = list(run_full_fn())
     resumed_rows = list(run_partial_then_resume_fn())
+    assert allow_empty or full_rows, "full_rows must not be empty unless allow_empty=True"
     ignore_set = set(ignore_keys)
 
     def _index(rows: list[dict[str, Any]], label: str) -> dict[Any, dict[str, Any]]:

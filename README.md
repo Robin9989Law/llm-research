@@ -14,8 +14,9 @@ End-to-end adversarial research audit and execution toolkit for ML/LLM projects,
     - `scripts/audit_dataset.py`: Zero-dependency Python stdlib JSONL auditor (duplicate IDs, cross-split leakage, parallel alignment, label/stratum checks).
     - `examples/test_redlines_template.py`: Reusable `GoldAccessTrap`, nested-`<think>` parser boundary cases, dual extreme-positive / paired-null gate checks, and prompt-example / zero-leak / `--resume` idempotency helpers.
   - `colab-gpu-experiment-ops`: Multi-account Google Colab GPU execution & experiment ops (MCP + `colab` CLI `--auth=adc --config` isolation, `COLAB_CLI_ASSIGN_RETRIES=0`, `G4/A100/H100` rotation, `>=80%` utilization tuning, `G4` FP64 vs `A100` TTFT hardware separation, `*/25` keep-alive daemon cron, 24h pre-reclaim evacuation, and cross-session handoff).
-  - `multi-session-research-ops`: New-project 3-session bootstrap (`Coordinator` main window + spawned `Blind Reviewer` & `GPU Experiment Runner` peers via `@skill:conversations`), main-session coding-subagent delegation, `HOLD` & `STOP & FIX -> Archive -> Re-Audit` recovery, Smoke-before-Scale gating, and compute-priority scheduling.
+  - `multi-session-research-ops`: New-project 3-session bootstrap (`Coordinator` main window + spawned `Blind Reviewer` & `GPU Experiment Runner` peers via `@skill:conversations`), main-session coding-subagent delegation, `HOLD` & `STOP & FIX -> Archive -> Re-Audit` recovery, Smoke-before-Scale gating, and Section 4 compute-priority scheduling (`P0 > P1 > P2` parallel `invoke_subagent` dispatch + waiting-mode deferral).
     - `references/handoff_templates.md`: Five ready-to-send handoff templates (3-session `ConversationService` bootstrap, Coding Subagent dispatch brief, Reviewer `commit SHA` submission, GPU Executor four-state messages, and compute-priority escalation).
+- **Self-Tests** (`tests/test_llm_research_redlines.py`): Run `PYTHONDONTWRITEBYTECODE=1 pytest -v` to verify `GoldAccessTrap`, `<think>` parser boundary cases, dual-counterexample gates, prompt leak/JSON checks, `audit_dataset.py`, hooks, and handoff payload builders.
 
 ## Separation with Global Rules & Installation
 

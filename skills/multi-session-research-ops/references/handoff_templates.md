@@ -20,23 +20,26 @@ outside the sandbox.
 ### Step 1–2: Check Existing Peers & Optional Main-Window Tagging
 
 ```bash
+set -euo pipefail
+
 # 1. Check existing conversations in this project to avoid duplicating peers
-python3 -c '
+PAYLOAD=$(python3 -c '
 import json, os
 payload = {"pageSize": 20, "includeArchived": False}
 pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
 if pid:
     payload["projectId"] = pid
 print(json.dumps(payload, ensure_ascii=False))
-' | curl -sS -X POST \
+')
+curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/ListConversations" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  --data-binary @-
+  -d "$PAYLOAD"
 
 # 2. Optional: label current main window as Coordinator Hub
-PROJECT_NAME="<project_name>" python3 -c '
+PAYLOAD=$(PROJECT_NAME='<project_name>' python3 -c '
 import json, os
 payload = {
     "conversationId": os.environ["ANTIGRAVITY_CONVERSATION_ID"],
@@ -46,18 +49,21 @@ payload = {
     },
 }
 print(json.dumps(payload, ensure_ascii=False))
-' | curl -sS -X POST \
+')
+curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/UpdateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  --data-binary @-
+  -d "$PAYLOAD"
 ```
 
 ### Step 3a: Spawn `评审会话 (Blind Reviewer)`
 
 ```bash
-PROJECT_NAME="<project_name>" python3 -c '
+set -euo pipefail
+
+PAYLOAD=$(PROJECT_NAME='<project_name>' python3 -c '
 import json, os
 name = os.environ["PROJECT_NAME"]
 coord_id = os.environ["ANTIGRAVITY_CONVERSATION_ID"]
@@ -83,19 +89,22 @@ pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
 if pid:
     payload["projectId"] = pid
 print(json.dumps(payload, ensure_ascii=False))
-' | curl -sS -X POST \
+')
+curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  --data-binary @-
+  -d "$PAYLOAD"
 # Save returned .conversation.id as <reviewer_session_id>
 ```
 
 ### Step 3b: Spawn `实验会话 (GPU Experiment Runner)`
 
 ```bash
-PROJECT_NAME="<project_name>" python3 -c '
+set -euo pipefail
+
+PAYLOAD=$(PROJECT_NAME='<project_name>' python3 -c '
 import json, os
 name = os.environ["PROJECT_NAME"]
 coord_id = os.environ["ANTIGRAVITY_CONVERSATION_ID"]
@@ -123,12 +132,13 @@ pid = os.environ.get("ANTIGRAVITY_PROJECT_ID", "")
 if pid:
     payload["projectId"] = pid
 print(json.dumps(payload, ensure_ascii=False))
-' | curl -sS -X POST \
+')
+curl -sS -X POST \
   "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation" \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-  --data-binary @-
+  -d "$PAYLOAD"
 # Save returned .conversation.id as <gpu_session_id>
 ```
 

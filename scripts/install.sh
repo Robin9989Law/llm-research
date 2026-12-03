@@ -8,15 +8,23 @@ PLUGIN_DST="${GEMINI_HOME}/config/plugins/llm-research"
 RULES_DST_DIR="${GEMINI_HOME}/config/rules"
 RULE_SRC="${REPO_ROOT}/global-rules/epistemic-discipline.md"
 RULE_DST="${RULES_DST_DIR}/epistemic-discipline.md"
+BACKUP_DIR="${GEMINI_HOME}/config/rules-backups"
+
+if [ ! -f "${RULE_SRC}" ]; then
+  echo "Error: Global rule source not found: ${RULE_SRC}" >&2
+  exit 1
+fi
 
 mkdir -p "${PLUGIN_DST}" "${RULES_DST_DIR}"
 
-if [ "${REPO_ROOT}" != "${PLUGIN_DST}" ]; then
+if ! [ "${REPO_ROOT}" -ef "${PLUGIN_DST}" ]; then
   rsync -a --delete --delete-excluded \
     --exclude='.git' \
     --exclude='.gitignore' \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
+    --exclude='*.pyo' \
+    --exclude='*.pyd' \
     --exclude='.pytest_cache' \
     --exclude='.DS_Store' \
     "${REPO_ROOT}/" "${PLUGIN_DST}/"
@@ -25,12 +33,13 @@ else
   echo "Plugin already running from ${PLUGIN_DST}"
 fi
 
-if [ -f "${RULE_DST}" ]; then
-  if cmp -s "${RULE_SRC}" "${RULE_DST}"; then
+if [ -e "${RULE_DST}" ] || [ -L "${RULE_DST}" ]; then
+  if [ -f "${RULE_DST}" ] && cmp -s "${RULE_SRC}" "${RULE_DST}"; then
     echo "Global rule already up to date: ${RULE_DST}"
   else
-    BACKUP="${RULE_DST}.bak.$(date +%Y%m%d%H%M%S)"
-    cp "${RULE_DST}" "${BACKUP}"
+    mkdir -p "${BACKUP_DIR}"
+    BACKUP="${BACKUP_DIR}/epistemic-discipline.md.bak.$(date +%Y%m%d%H%M%S)"
+    mv "${RULE_DST}" "${BACKUP}"
     cp "${RULE_SRC}" "${RULE_DST}"
     echo "Backed up existing rule to ${BACKUP} and updated ${RULE_DST}"
   fi

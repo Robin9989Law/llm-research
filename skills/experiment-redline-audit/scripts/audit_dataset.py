@@ -23,6 +23,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 
 def _norm_text(s: str) -> str:
@@ -31,6 +32,10 @@ def _norm_text(s: str) -> str:
 
 def _id_suffix(item_id: str) -> str:
     return item_id.split("/", 1)[1] if "/" in item_id else item_id
+
+
+def _reject_nonfinite_json_constant(token: str) -> None:
+    raise ValueError(f"Non-standard JSON constant {token!r}")
 
 
 def _extract_id(row: dict, id_field: str) -> str | None:
@@ -42,6 +47,32 @@ def _extract_id(row: dict, id_field: str) -> str | None:
     return s if s else None
 
 
+def _is_missing_label(row: dict, label_field: str) -> bool:
+    if label_field not in row:
+        return True
+    val = row[label_field]
+    if val is None:
+        return True
+    if isinstance(val, str) and not val.strip():
+        return True
+    return False
+
+
+def _labels_equal(a: Any, b: Any) -> bool:
+    """Deep equality distinguishing bool vs int at any nesting depth."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, dict) and isinstance(b, dict):
+        if set(a.keys()) != set(b.keys()):
+            return False
+        return all(_labels_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        if type(a) is not type(b) or len(a) != len(b):
+            return False
+        return all(_labels_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def _load_jsonl(path: Path) -> tuple[list[dict], list[tuple[int, str]]]:
     rows: list[dict] = []
     errors: list[tuple[int, str]] = []
@@ -51,13 +82,16 @@ def _load_jsonl(path: Path) -> tuple[list[dict], list[tuple[int, str]]]:
             if not raw:
                 continue
             try:
-                obj = json.loads(raw)
+                obj = json.loads(raw, parse_constant=_reject_nonfinite_json_constant)
                 if not isinstance(obj, dict):
                     errors.append((lineno, "JSON line is not an object"))
                 else:
                     rows.append(obj)
-            except json.JSONDecodeError as exc:
-                errors.append((lineno, f"JSONDecodeError: {exc.msg}"))
+            except (json.JSONDecodeError, ValueError) as exc:
+                if isinstance(exc, json.JSONDecodeError):
+                    errors.append((lineno, f"JSONDecodeError: {exc.msg}"))
+                else:
+                    errors.append((lineno, f"JSONError: {exc}"))
     return rows, errors
 
 
@@ -83,13 +117,25 @@ def audit_single(
     ]
     dup_texts = sum(v - 1 for v in Counter(texts).values() if v > 1)
 
-    labels = Counter(str(r[label_field]) for r in rows if label_field in r and r[label_field] is not None)
+    labels = Counter(
+        str(r[label_field])
+        for r in rows
+        if not _is_missing_label(r, label_field)
+    )
     max_label_dev = 0.0
     if labels:
         uniform = sum(labels.values()) / len(labels)
         max_label_dev = max(abs(c - uniform) / sum(labels.values()) for c in labels.values())
 
     warnings: list[str] = []
+    if rows and not texts:
+        warnings.append(
+            f"all {len(rows)} rows lack non-empty `{text_field}` (verify --text-field)"
+        )
+    if rows and not labels:
+        warnings.append(
+            f"all {len(rows)} rows lack non-blank `{label_field}` (verify --label-field)"
+        )
     if len(labels) == 1:
         only_label = next(iter(labels))
         warnings.append(
@@ -174,7 +220,7 @@ def audit_splits(paths: list[Path], *, id_field: str, text_field: str) -> dict:
             txt_ov = sorted(txt1 & txt2)
             if id_ov or txt_ov:
                 overlaps.append({
-                    "pair": [p1.name, p2.name],
+                    "pair": [str(p1), str(p2)],
                     "n_id_overlap": len(id_ov),
                     "id_overlap_sample": id_ov[:10],
                     "n_text_overlap": len(txt_ov),
@@ -244,19 +290,19 @@ def audit_parallel(
     src_map, src_missing, src_empty_suffix, src_dups = _index_parallel_rows(src_rows, id_field=id_field)
     tgt_map, tgt_missing, tgt_empty_suffix, tgt_dups = _index_parallel_rows(tgt_rows, id_field=id_field)
 
-    src_missing_labels = sum(1 for r in src_rows if label_field not in r or r[label_field] is None)
-    tgt_missing_labels = sum(1 for r in tgt_rows if label_field not in r or r[label_field] is None)
+    src_missing_labels = sum(1 for r in src_rows if _is_missing_label(r, label_field))
+    tgt_missing_labels = sum(1 for r in tgt_rows if _is_missing_label(r, label_field))
 
     missing_in_tgt = sorted(set(src_map) - set(tgt_map))
     missing_in_src = sorted(set(tgt_map) - set(src_map))
     common = sorted(set(src_map) & set(tgt_map))
     mismatches = []
     for k in common:
-        a = src_map[k].get(label_field)
-        b = tgt_map[k].get(label_field)
-        if a is None or b is None:
+        if _is_missing_label(src_map[k], label_field) or _is_missing_label(tgt_map[k], label_field):
             continue
-        if isinstance(a, bool) != isinstance(b, bool) or a != b:
+        a = src_map[k][label_field]
+        b = tgt_map[k][label_field]
+        if not _labels_equal(a, b):
             mismatches.append({"id_suffix": k, "src": a, "tgt": b})
 
     empty_file = len(src_rows) == 0 or len(tgt_rows) == 0
@@ -321,30 +367,38 @@ def main() -> int:
         ap.error("specify at least one of --input, --splits, or --parallel")
 
     report: dict = {"passed": True}
-    if args.input:
-        res = audit_single(
-            args.input,
-            id_field=args.id_field,
-            text_field=args.text_field,
-            label_field=args.label_field,
-            stratum_field=args.stratum_field or None,
-            min_stratum_frac=args.min_stratum_frac,
-        )
-        report["single"] = res
-        report["passed"] = report["passed"] and res["passed"]
-    if args.splits:
-        res = audit_splits(args.splits, id_field=args.id_field, text_field=args.text_field)
-        report["splits"] = res
-        report["passed"] = report["passed"] and res["passed"]
-    if args.parallel:
-        res = audit_parallel(
-            args.parallel[0],
-            args.parallel[1],
-            id_field=args.id_field,
-            label_field=args.label_field,
-        )
-        report["parallel"] = res
-        report["passed"] = report["passed"] and res["passed"]
+    try:
+        if args.input:
+            res = audit_single(
+                args.input,
+                id_field=args.id_field,
+                text_field=args.text_field,
+                label_field=args.label_field,
+                stratum_field=args.stratum_field or None,
+                min_stratum_frac=args.min_stratum_frac,
+            )
+            report["single"] = res
+            report["passed"] = report["passed"] and res["passed"]
+        if args.splits:
+            res = audit_splits(args.splits, id_field=args.id_field, text_field=args.text_field)
+            report["splits"] = res
+            report["passed"] = report["passed"] and res["passed"]
+        if args.parallel:
+            res = audit_parallel(
+                args.parallel[0],
+                args.parallel[1],
+                id_field=args.id_field,
+                label_field=args.label_field,
+            )
+            report["parallel"] = res
+            report["passed"] = report["passed"] and res["passed"]
+    except OSError as exc:
+        err_msg = f"{type(exc).__name__}: {exc}"
+        if args.json:
+            print(json.dumps({"passed": False, "error": err_msg}, indent=2, ensure_ascii=False))
+        else:
+            print(f"[ERROR] {err_msg}", file=sys.stderr)
+        return 1
 
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))

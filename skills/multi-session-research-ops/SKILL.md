@@ -33,17 +33,23 @@ Coordinator and spawn two standalone peer sessions via `ConversationService`
    Reviewer/Runner tabs.
 2. **Lock Main Window (`$ANTIGRAVITY_CONVERSATION_ID`)**: Immediately treat the
    current main window as the **Main Coordinator / Execution-Orchestration Hub**
-   (user Q&A, `send_message` routing, `invoke_subagent` coding delegation).
-   Optionally label it via `UpdateConversation` (`title`, `tags`).
+   (user Q&A, `send_message` routing, `invoke_subagent` coding delegation),
+   defaulting to **Hydrogen High** (`gemini-4-hydrogen-high`; if currently on
+   another model, remind the user to switch the UI model selector before
+   starting). Optionally label it via `UpdateConversation` (`title`, `tags`).
 3. **Spawn Two Peer Conversations (`CreateConversation`)**: Call
-   `CreateConversation` with `"projectId": "$ANTIGRAVITY_PROJECT_ID"`, `title`,
-   `tags`, and an initial `prompt` (`[{"text": "..."}]`) embedding Coordinator's
-   `$ANTIGRAVITY_CONVERSATION_ID`, and record both returned `conversation.id`s:
-   - **Blind Reviewer (`评审会话`)**: Assigned adversarial `LLM-research`
-     review, `reviews/` ledger maintenance, and `STOP & FIX` / `GO` gates.
-   - **GPU Experiment Runner (`实验会话`)**: Assigned GPU provisioning & keep-alive
-     (`@skill:colab-gpu-experiment-ops`), clean `commit SHA` sync, smoke-first +
-     atomic `.jsonl` execution, and strict `HOLD` obedience.
+   `CreateConversation` with `"projectId": "$ANTIGRAVITY_PROJECT_ID"` (when
+   non-empty), `title`, `model`, `tags`, and an initial `prompt`
+   (`[{"text": "..."}]`) embedding Coordinator's `$ANTIGRAVITY_CONVERSATION_ID`,
+   and record both returned `conversation.id`s:
+   - **Blind Reviewer (`评审会话`)**: Spawn with `"model": "gemini-4-neon-high"`
+     (**Neon High**); assigned adversarial `LLM-research` review, `reviews/`
+     ledger maintenance, and `STOP & FIX` / `GO` gates.
+   - **GPU Experiment Runner (`实验会话`)**: Spawn with
+     `"model": "gemini-4-hydrogen-high"` (**Hydrogen High**); assigned GPU
+     provisioning & keep-alive (`@skill:colab-gpu-experiment-ops`), clean
+     `commit SHA` sync, smoke-first + atomic `.jsonl` execution, and strict
+     `HOLD` obedience.
 4. **Sandbox Retry Rule**: If the terminal sandbox blocks the localhost HTTP call
    (connection refused or `"Port ... not allowed for HTTP"` / HTTP 403), rerun
    only that `curl` command outside the sandbox.

@@ -9,8 +9,9 @@ Concise, ready-to-send bootstrap commands and message templates for
 
 ## (0) New Project 3-Session Bootstrap (`@skill:conversations`)
 
-Run from the **current main window** (`$ANTIGRAVITY_CONVERSATION_ID`). If the
-window belongs to a project (`$ANTIGRAVITY_PROJECT_ID` is non-empty), include
+Run from the **current main window** (`$ANTIGRAVITY_CONVERSATION_ID`, running on
+**Hydrogen High** / `gemini-4-hydrogen-high`). If the window belongs to a
+project (`$ANTIGRAVITY_PROJECT_ID` is non-empty), include
 `"projectId": "$ANTIGRAVITY_PROJECT_ID"` in `ListConversations` /
 `CreateConversation`; otherwise omit `"projectId"` (never pass `""`). If the
 sandbox blocks `http://$ANTIGRAVITY_LS_ADDRESS`, rerun only the `curl` call
@@ -52,7 +53,7 @@ curl -sS -X POST \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
   -d "{
     ${PROJECT_FIELD}\"title\": \"<project_name> | 评审会话 (Blind Reviewer)\",
-    \"model\": \"pro\",
+    \"model\": \"gemini-4-neon-high\",
     \"tags\": [\"research-reviewer\"],
     \"prompt\": [{\"text\": \"You are the Independent Blind Reviewer (评审会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Enforce @skill:experiment-redline-audit and LLM-research rules: delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to ${ANTIGRAVITY_CONVERSATION_ID}. In waiting mode while Coordinator executes GPU gates, archive non-blocking doc closeout reports locally and withhold sending until blocking gates clear. Never edit implementation code directly. Acknowledge readiness to Coordinator now.\"}]
   }"
@@ -69,7 +70,7 @@ curl -sS -X POST \
   -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
   -d "{
     ${PROJECT_FIELD}\"title\": \"<project_name> | 实验会话 (GPU Experiment Runner)\",
-    \"model\": \"pro\",
+    \"model\": \"gemini-4-hydrogen-high\",
     \"tags\": [\"research-gpu-runner\"],
     \"prompt\": [{\"text\": \"You are the Remote GPU Experiment Runner (实验会话) for <project_name>. Coordinator conversation ID: ${ANTIGRAVITY_CONVERSATION_ID}. Keep your main context focused on GPU keep-alive crons, message routing, and verified summaries, delegating concrete remote sync, 0-GPU pre-sync, smoke/full runs, and result pulls/checks via invoke_subagent. Follow @skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, pinned commit SHA sync (git pull --ff-only or git archive parity sync), smoke-first + atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, and never resume over STOP & FIX tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via send_message to ${ANTIGRAVITY_CONVERSATION_ID}.\"}]
   }"

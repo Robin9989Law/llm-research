@@ -114,9 +114,11 @@ Operate two Colab accounts cleanly without clobbering session state:
    1. Write a self-contained handoff file in `scratch/` detailing active GPUs,
       account/CLI flags, exact CU balances, local backup paths, trimmed task
       queue, and do-not-run cancellations.
-   2. Spawn the relay session via `CreateConversation` instructing it to read
-      the handoff file, create its own `*/25 * * * *` keep-alive cron, run its
-      first GPU probe, and report back via `send_message`.
+   2. Spawn the relay session via `CreateConversation` (using
+      `"model": "gemini-4-hydrogen-high"` for GPU Experiment Runner sessions)
+      instructing it to read the handoff file, create its own `*/25 * * * *`
+      keep-alive cron, run its first GPU probe, and report back via
+      `send_message`.
    3. Notify active peer/reviewer conversations (`send_message`) of the new
       conversation ID.
    4. **Gate**: Only after the relay session confirms its own keep-alive cron

@@ -11,7 +11,9 @@ Standard operating protocol for coordinating **Main Coordinator**,
 sessions with zero self-approval and zero unreviewed GPU spend.
 
 See [references/handoff_templates.md](./references/handoff_templates.md) for
-exact bootstrap commands and message templates across all gates.
+exact bootstrap commands and message templates across all gates, and
+[references/recommended_workspace_layout.md](./references/recommended_workspace_layout.md)
+as an optional non-blocking directory layout reference for new or reorganized projects.
 
 ## 0. New Project 3-Session Bootstrap (`@skill:conversations`)
 

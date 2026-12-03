@@ -179,6 +179,11 @@ Inspect every experimental pipeline along these five axes and cite exact
      artifacts, pseudo-replication across correlated items/checkpoints,
      uncorrected multiple comparisons, or equating `p >= 0.05` with "equivalence"
      without a pre-specified TOST/non-inferiority margin.
+   - **Statistical Reporting & Figure Audit Reference**: For ML/LLM reporting
+     pitfalls (interaction fallacy `A sig vs B ns != diff sig`, CI vs. PI
+     confusion, overlapping-error-bar inference, skew/outlier sensitivity,
+     `AUTHOR_INPUT_NEEDED` for missing design metadata) and publication figure
+     standards, consult `./references/figure_and_reporting_stats.md`.
 
 ## Step 3 — Lightweight Red-First Counterexample Tests
 
@@ -273,36 +278,65 @@ Report findings concisely with zero hype or hedging:
 
 ## Step 5 — Manuscript & Artifact Closure Gate
 
-Whenever remediation, directory refactoring, or baseline additions complete, verify all five sync gates in the same pass before declaring closure (using `./scripts/audit_paper.py` where applicable):
+Whenever remediation, directory refactoring, or baseline additions complete, verify all sync gates in the same pass before declaring closure (using `./scripts/audit_paper.py` where applicable; every subcommand emits strict finite JSON with `allow_nan=False` and exits `0` on pass or warnings-only, `1` on violations or warnings under `--strict`, and `2` on input/file/network errors):
 
 1. **Thesis `.tex` Sync & Blacklist Scan (`audit_paper.py tex-sync`)**: Run
    `python3 ./scripts/audit_paper.py tex-sync --metrics <METRICS_JSON> --write-macros <MACROS_TEX> --tex-files <TEX...> --withdrawn-numbers <OLD...> --blacklist TODO,pending,TBD [--strict-table-numbers]`
    to regenerate number macros directly from verified JSON and confirm zero
    unresolved `TODO`/`pending`/`TBD` placeholders, zero retracted/withdrawn
    numbers, and no un-macroed table numbers.
-2. **Bibliography, SVG & PDF Build Cleanliness (`bib-check`, `svg-check`)**:
+2. **Bibliography & CrossRef DOI Verification (`bib-check`)**:
    - Run `python3 ./scripts/audit_paper.py bib-check --bib <REF_BIB> --tex-files <TEX...>`
      to verify brace-balanced BibTeX syntax, zero duplicate keys, and zero
-     missing citations, then build cleanly (`biber` + `pdflatex`/`latexmk`).
-   - Run `python3 ./scripts/audit_paper.py svg-check --metrics <METRICS_JSON> --svg-files <SVG...> [--tol 1e-6]`
-     to verify annotated figure values (`data-series`/`data-metric`/`data-value`)
-     match `metrics.json`.
-3. **Claim Hygiene & Generalization Disclosure (`claim-hygiene` + `五维泛化性披露表`)**:
-   Run `./scripts/audit_paper.py claim-hygiene` across its three explicit modes:
-   - `--exploration-firewall --explore-files <EXPLORE...> --frozen-files <TEX...>`
-     (optional `--exempt-numbers` / `--bib-text`): blocks exploratory 3+ sig-fig
-     numbers from leaking into frozen main text;
-   - `--check-exploratory-labels --draft-files <DRAFT...> --keys <KEY...>`:
-     ensures every post-hoc/exploratory result key is explicitly labeled
-     exploratory (`探索性结果` / `标为探索性` / `exploratory`) and never
-     promoted as primary;
-   - `--check-vague-words --files <FILES...>` (opt-in): flags unquantified
-     vague words (e.g., `strong`/`weak`/`hard`/`easy` or `显著提升` without
-     statistical support).
+     missing citations offline, then build cleanly (`biber` + `pdflatex`/`latexmk`).
+   - Run `python3 ./scripts/audit_paper.py bib-check --bib <REF_BIB> [--tex-files <TEX...>] --verify-doi [--timeout 10] [--offline-fixture PATH.json] [--strict]`
+     (`--tex-files` may be omitted when `--verify-doi` is explicitly set) to
+     verify DOIs via CrossRef (`api.crossref.org`, stripping `https://doi.org/`,
+     `http://dx.doi.org/`, `doi:`; arXiv/OpenReview entries without `doi` go to
+     `skipped_no_doi`; HTTP 404, title/first-author surname mismatch, or year
+     delta `>= 2` are violations; `±1` year Early Access drift is a warning).
+3. **Figure Values, Vector Layout, PDF Font Size & Script Lint (`svg-check`, `svg-layout-check`, `pdf-text-check`, `fig-lint`)**:
+   Follow `./references/figure_and_reporting_stats.md` and run all applicable automated checks:
+   - `python3 ./scripts/audit_paper.py svg-check --metrics <METRICS_JSON> --svg-files <SVG...> [--tol 1e-6]`
+     verifies annotated values (`data-series`/`data-metric`/`data-value`) match `metrics.json`.
+   - `python3 ./scripts/audit_paper.py svg-layout-check --svg-files <SVG...> [--max-width-mm 183] [--min-font-pt 5.0] [--max-font-pt 7.0] [--strict]`
+     flags `<!doctype`/`<!entity`, `<script>`, `<foreignObject>`, external refs,
+     oversized width (`> max-width-mm`), effective font `< min-font-pt` (including
+     rotated `transform`s), and out-of-`viewBox` anchors as violations, and
+     gradients/filters, empty `<text>`, font `> max-font-pt`, or missing units/width as warnings.
+   - `python3 ./scripts/audit_paper.py pdf-text-check --pdf-files <PDF...> [--min-font-pt 5.0] [--max-font-pt 7.0] [--check-spacing] [--strict]`
+     parses plain and `FlateDecode` PDF streams (`Tf`/`Tm`/`cm`/`Tc`/`Tw`) to
+     catch physical printed text `< min-font-pt` (including `< 5pt` subscripts)
+     as violations and `> max-font-pt`, anomalous `Tc`/`Tw` spacing, or
+     textless raster PDFs as warnings.
+   - `python3 ./scripts/audit_paper.py fig-lint --py-files <PY...> [--strict]`
+     AST-audits plotting scripts for syntax errors, distorted colormaps
+     (`jet`/`rainbow`/`hsv`), non-vector fonts (`svg.fonttype != 'none'`,
+     `pdf.fonttype != 42`), or `< 300` DPI (violations), plus missing error
+     bands on `seed`/`folds` averages, unguarded `np.interp`, unlogged
+     `.dropna()`/`.sample()`, missing `rotation_mode='anchor'`, opaque white
+     `bbox`, or PNG-only exports (warnings).
+4. **Cross-Document Consistency & Claim Hygiene (`consistency-sweep`, `claim-hygiene` + `五维泛化性披露表`)**:
+   - Run `python3 ./scripts/audit_paper.py consistency-sweep --files <TEX_OR_MD...> [--strict]`
+     to catch trailing-zero precision drift (`8.26` vs `8.260`), mixed
+     self-reference (`this study`/`this work`/`this paper`) or `SD`/`Std`/`standard deviation`,
+     and mixed equivalent length/time units (`um`/`mm`/`cm`/`m`, `ms`/`s`) as
+     violations, plus decimal rounding drift (`8.26` vs `8.258`) as warnings.
+   - Run `./scripts/audit_paper.py claim-hygiene` across its three explicit modes:
+     - `--exploration-firewall --explore-files <EXPLORE...> --frozen-files <TEX...>`
+       (optional `--exempt-numbers` / `--bib-text`): blocks exploratory 3+ sig-fig
+       numbers from leaking into frozen main text;
+     - `--check-exploratory-labels --draft-files <DRAFT...> --keys <KEY...>`:
+       ensures every post-hoc/exploratory result key is explicitly labeled
+       exploratory (`探索性结果` / `标为探索性` / `exploratory`) and never
+       promoted as primary;
+     - `--check-vague-words --files <FILES...>` (opt-in): flags unquantified
+       vague words (e.g., `strong`/`weak`/`hard`/`easy` or `显著提升` without
+       statistical support).
    Confirm the manuscript/report includes the complete **5-Dimensional Generalization Disclosure Table (`五维泛化性披露表`)** matching Step 4.
-4. **Human Audit Pack Accountability**: Pair every staged blind-review CSV with
+5. **Human Audit Pack Accountability**: Pair every staged blind-review CSV with
    a read-only `--check-status` and fail-loud `--score` validator so unfilled
    ratings never silently pass or get guessed.
-5. **Zero-Env Full-Repo CPU `pytest`**: Run all repo CPU test suites with
+6. **Zero-Env Full-Repo CPU `pytest`**: Run all repo CPU test suites with
    plain `pytest` (no manual `PYTHONPATH` workarounds) and confirm zero stale
    import paths or silent skips outside documented optional hardware deps.

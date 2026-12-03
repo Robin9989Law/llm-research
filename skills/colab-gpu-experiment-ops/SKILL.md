@@ -9,52 +9,42 @@ description: >-
   backing up, or handing off remote Colab/GPU experiments under LLM-research.
 ---
 
-# Colab GPU & Experiment Execution Ops
+# Colab 显卡与实验执行操作手册
 
-Standard operational workflow pairing `LLM-research` scientific gates with
-multi-account Google Colab GPU execution. Never record raw API/HF/OAuth tokens
-in workspace docs or skill files; read credentials only from runtime env vars
-or local token caches (`~/.cache/huggingface/token`).
+本手册把 `LLM-research` 科研红线与多账号 Google Colab GPU 操作绑定成标准流水线。**严禁**在文档或技能里明文记录任何 API / HF / OAuth 密钥，凭据一律从运行时环境变量或本地令牌缓存（`~/.cache/huggingface/token`）读取。
 
-## 1. Experiment Execution Preferences (Workflow Discipline)
+## 1. 实验执行核心纪律（大白话版）
 
-1. **Literature + Source Code Verification**: When evaluating external
-   baselines or SOTA methods, inspect both primary papers and official code
-   repositories (pinning exact commit SHA). Keep external baselines strictly
-   isolated from the primary method unless an explicit joint hypothesis is
-   pre-registered.
-2. **Core-First + Smoke-First Gate**:
-   - Prioritize **core mainline experiments** before optional expansions.
-   - Always run `0`-compute checks (`pytest`, `--dry-run-scan-only`) and a
-     small-sample GPU `--smoke-test` / `--smoke-n` probe (verifying JSON schema,
-     zero leakage, zero `NaN/Inf`, and output format sanity) before launching
-     full multi-seed grids.
-3. **Cross-Session Independent Review**: After major algorithm or evaluation
-   revisions, open a separate clean session for independent `LLM-research`
-   redline review before claiming milestone closure.
-4. **Autonomous Long-Horizon `/goal` Discipline**: Under `/goal`, keep
-   advancing approved queues autonomously, surface wall-clock ETA and CU burn
-   rates concisely at checkpoints, and enforce explicit peer/user approval
-   before launching deferred or speculative branches.
+1. **外部基线与源码双向核对**：复现或对比 SOTA 基线时，必须同时核对原论文与官方源码（锁定精确 commit SHA）。外部基线与我方主方法严格隔离，除非提前预注册了联合假设。
+2. **主线优先 + 烟雾先行 + 模糊参数不猜填**：
+   - 优先跑完**核心主线实验**，再跑可选扩展；
+   - 每次正式跑卡前，先跑 `0` 算力检查（`pytest`、`--dry-run-scan-only`）与小样本 `--smoke-test` / `--smoke-n` 探针（核验 JSON 结构、零泄露、零 `NaN/Inf` 与输出格式）；
+   - **模糊参数/超参不猜填，先追问确认**：只要学习率、batch size、温度/采样参数、最大生成长度、随机种子、数据集切分路径或目标卡型等关键参数有缺失或歧义，**严禁自行拍脑袋猜填**，必须先向用户或预注册文档追问确认后再上卡。
+3. **跨会话独立盲审**：主算法或评测逻辑大改后，交由独立干净会话完成红线盲审并拿到书面门禁后才可宣称阶段收口。
+4. **长周期 `/goal` 自律**：按批准队列持续推进，在关键检查点简要汇报预计剩余时间（ETA）与 CU 消耗速率；未经明确批准，不擅自加开分支实验。
+5. **结构化异常与翻车记录单（Anomaly Log）**：
+   一旦发生 OOM、CUDA 报错、截断率飙升、指纹校验失败、静默崩溃或意外掉卡，必须立即按下列 7 个固定字段结构化记入实验异常台账，并把受影响产物隔离标废（**严禁在作废目录上直接 `--resume`**）：
+   - `timestamp`: 异常发生时间（`YYYY-MM-DD HH:mm`）
+   - `step_or_arm`: 所属阶段与实验臂/模型名（如 `smoke / qwen3-8b-ours`）
+   - `symptom`: 客观异常现象（不写主观猜测）
+   - `vram_or_exit_code`: 峰值显存占用或进程退出码（如 `94.2/96 GiB, exit=137`）
+   - `suspected_cause`: 初步排查定位（需附日志或 `file:line` 线索）
+   - `action_taken`: 当场采取的止损/修复动作
+   - `invalidated_outputs`: 已隔离或作废的输出路径与区间（明确标明不可复用）
 
-## 2. Multi-Account Google Colab Setup (MCP + CLI Isolation)
+## 2. 多账号 Google Colab 状态隔离（MCP + CLI）
 
-Operate two Colab accounts cleanly without clobbering session state:
+双账号并行时必须隔离本地会话状态，避免互相覆盖：
 
-| Role | Access Path | State & Auth Convention |
+| 角色 | 接入方式 | 状态与配额检查约定 |
 | :--- | :--- | :--- |
-| **Account A (Primary/MCP)** | Magpie `colab__*` MCP tools or `colab --auth=oauth2` | Uses default MCP session or default OAuth state; check quota via `colab__get_subscription`. |
-| **Account B (Secondary / CLI Ultra)** | `colab --auth=adc --config /tmp/colab_<label>.json` (or `~/.local/bin/colab`) | Isolate session state per account/agent via `--config <scratch_json>` so `~/.config/colab-cli/sessions.json` is never overwritten. Check quota via `colab --auth=adc --config /tmp/colab_<label>.json usage`. |
+| **Account A（主账号 / MCP）** | Magpie `colab__*` MCP 工具或 `colab --auth=oauth2` | 使用默认 MCP 会话或默认 OAuth 状态；用 `colab__get_subscription` 查配额。 |
+| **Account B（备用账号 / CLI Ultra）** | `colab --auth=adc --config /tmp/colab_<label>.json`（或 `~/.local/bin/colab`） | 每个账号/智能体单独传 `--config <scratch_json>`，不覆盖 `~/.config/colab-cli/sessions.json`；用 `colab --auth=adc --config /tmp/colab_<label>.json usage` 查余量。 |
 
-### Critical `colab` CLI Guardrails
+### `colab` CLI 关键防踩坑护栏
 
-- **Prevent silent GPU reassignment**: Prefix all operational commands against an
-  existing runtime (`exec`, `upload`, `download`, `ls`, `status`, `stop`) with
-  `COLAB_CLI_ASSIGN_RETRIES=0`.
-- **`colab exec` runs Python, not raw bash**: `colab exec` sends code to the
-  remote IPython kernel (`cwd=/content`). Run shell pipelines via `subprocess`
-  or `%%bash` rather than bare shell syntax, and launch multi-hour runs
-  detached with persistent logs & exit codes:
+- **防静默重分配显卡**：所有针对已分配运行时的命令（`exec`、`upload`、`download`、`ls`、`status`、`stop`）必须加前缀 `COLAB_CLI_ASSIGN_RETRIES=0`。
+- **`colab exec` 跑的是 IPython，不是裸 bash**：长任务请用 Python `subprocess` 后台脱壳运行并持久化退出码与日志：
   ```python
   import subprocess
   subprocess.Popen(
@@ -62,77 +52,42 @@ Operate two Colab accounts cleanly without clobbering session state:
       start_new_session=True,
   )
   ```
-- **Idempotent Persistence**: Every long GPU run must write incremental
-  per-item `.jsonl` outputs atomically and support `--resume`.
+- **原子增量落盘**：所有长耗时 GPU 任务必须逐条原子写入 `.jsonl` 并支持幂等 `--resume`。
 
-## 3. GPU Provisioning, Utilization & Hardware Hygiene
+## 3. 算力调度、硬件隔离与高利用率规则
 
-1. **High-VRAM Rotation (`G4 -> A100 -> H100`)**:
-   - When allocating a new runtime, rotate across high-VRAM tiers:
-     ```bash
-     colab --auth=adc --config /tmp/colab_<label>.json new -s <session_name> --gpu G4  # e.g., -s gpu-w2
-     # fallback / rotate: --gpu A100 --high-mem -> --gpu A100 -> --gpu H100
-     ```
-   - Treat `40GB` A100 instances as temporary/fallback only: once an `80GB/96GB`
-     card is secured and data is synced/drained, stop the `40GB` runtime
-     (`COLAB_CLI_ASSIGN_RETRIES=0 colab --auth=adc --config /tmp/colab_<label>.json stop -s <name>`,
-     or `COLAB_CLI_ASSIGN_RETRIES=0 colab stop -s <name>` for default OAuth2) to avoid burning CU.
-   - Monitor remaining Compute Units (`colab --auth=adc --config /tmp/colab_<label>.json usage`) and burn rate (`CU/hr`) actively;
-     switch to the secondary account before exhaustion.
-2. **Target `>= 80%` Effective GPU Utilization**:
-   - When substantial free VRAM is available (e.g., `>= 24 GiB`), keep KV
-     caches resident on GPU and batch prefill/decode with automatic OOM
-     batch-size halving or offload fallback rather than defaulting to slow
-     per-item CPU offloading.
-3. **Blackwell `G4` (`RTX PRO 6000 96GB`) vs. `A100` Hardware Separation**:
-   - `G4` delivers fast BF16 inference but very slow **FP64** (`1:64`). Never
-     re-run expensive FP64 solves (e.g., FP64 Ridge fits via `torch.linalg.solve`)
-     redundantly on `G4`: load pre-fitted checkpoints (e.g., `--mapper-ckpt` /
-     baseline `.pt`) fitted once on `A100` or cached from prior seeds.
-   - **Never mix hardware latencies in one summary**: When running accuracy
-     completions on `G4`, pass `--skip-ttft` (or equivalent latency-skip flag) so pure `A100-SXM4-80GB` TTFT
-     benchmarks are never overwritten or contaminated.
-4. **Avoid GPU Idle During Review Waits (`评审等待期防空转`)**:
-   - Align with `@skill:multi-session-research-ops` when a GPU is already provisioned and a pending code branch is awaiting Reviewer sign-off (`HOLD` on the pending branch): do **not** let the GPU sit passively idle.
-   - **Allowed safe prep** (strictly isolated from pending code, tainted `STOP & FIX` dirs, and Holdout splits):
-     1. Warm model weights and tokenizers into local cache;
-     2. Run real VRAM / KV-cache / chat-template / throughput probes on synthetic/public dummy inputs (verifying `<= 0.88 * VRAM` and OOM batch-halving fallback);
-     3. Run **already-frozen, `GO`-locked** decoupled baselines or upstream assets with separate output directories—and **MUST execute inside a separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
-   - **Preemption & Fallback Release**: Never touch Holdout splits or unapproved branch evals during review wait; once `GO_SMOKE` / `GO_FULL` lands, finish/pause the current atomic batch cleanly and immediately switch to the `P0` mainline run. If no safe prep exists during a long wait, stop temporary fallback cards (e.g., `40GB` A100) to avoid burning CU.
+1. **大显存卡轮换（`G4 -> A100 -> H100`）**：
+   ```bash
+   colab --auth=adc --config /tmp/colab_<label>.json new -s <session_name> --gpu G4
+   # 备选轮换: --gpu A100 --high-mem -> --gpu A100 -> --gpu H100
+   ```
+   `40GB` A100 仅作临时兜底卡：一旦拿到 `80GB/96GB` 卡并同步完数据，立即停掉 `40GB` 运行时（`COLAB_CLI_ASSIGN_RETRIES=0 colab --auth=adc --config /tmp/colab_<label>.json stop -s <name>` 或默认 `colab stop -s <name>`）以免空烧 CU。
+2. **目标 `>= 80%` 有效显卡利用率**：剩余显存充裕（如 `>= 24 GiB`）时保持 KV-cache 常驻显存并做批处理预填充/解码，配好 OOM 自动将 batch size 减半的兜底逻辑，不要默认退化成慢速逐条 CPU 卸载。
+3. **Blackwell `G4`（`RTX PRO 6000 96GB`）与 `A100` 硬件隔离**：
+   - `G4` 跑 BF16 推理极快但 **FP64 极慢（`1:64`）**：绝不在 `G4` 上重复跑高精度 FP64 求解（如 `torch.linalg.solve` 拟合），优先加载 `A100` 一次拟合好的 checkpoint（`--mapper-ckpt` / baseline `.pt`）。
+   - **禁止跨卡混算延迟**：在 `G4` 跑准确率评测时务必加 `--skip-ttft`（或同类跳过延迟统计开关），避免污染 `A100-SXM4-80GB` 的纯 TTFT 基准表。
 
-## 4. Keep-Alive, 24h Pre-Reclaim Backup & Session Handoff
+## 4. 评审等待期防空转与“可复用指纹隔离预计算”协议（Avoid GPU Idle During Review Waits / 评审等待期防空转）
 
-1. **Mandatory 25-Minute Keep-Alive Daemon Cron**:
-   - Immediately after provisioning or adopting any active Colab session, create
-     a `*/25 * * * *` `IsDaemon=true` schedule running a lightweight (~2s) probe:
-     `nvidia-smi` telemetry + tiny `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)`
-     matmul + active process/log/output checks (auto-pulling newly completed
-     `summary*.json` and `per_item*.jsonl` files).
-   - Once all outputs are verified locally and the runtime is no longer needed,
-     run `COLAB_CLI_ASSIGN_RETRIES=0 colab --auth=adc --config /tmp/colab_<label>.json stop -s <name>`
-     (or `COLAB_CLI_ASSIGN_RETRIES=0 colab stop -s <name>` for default OAuth2)
-     and cancel the daemon via `manage_task` (`Action="kill"`).
-2. **24-Hour Runtime Reclamation Protocol**:
-   - Colab reclaims runtimes around the 24h mark. Before expiry (or when
-     replacing a card), proactively pull:
-     - All partial/complete `per_item*.jsonl` and `summary*.json` files
-     - Fitted checkpoints (`*.pt`) and trained LoRA adapters (`tar` +
-       integrity check)
-     - Sync code snapshot (`/tmp/*_sync.tar.gz`)
-3. **Zero-Drop Cross-Session Handoff Protocol**:
-   When context becomes heavy, hand off via `ConversationService` cleanly:
-   1. Write a self-contained handoff file in `scratch/` detailing active GPUs,
-      account/CLI flags, exact CU balances, local backup paths, trimmed task
-      queue, and do-not-run cancellations.
-   2. Spawn the relay session via `CreateConversation` (using
-      `"model": "gemini-4-hydrogen-high"` for GPU Experiment Runner sessions)
-      instructing it to read the handoff file, create its own `*/25 * * * *`
-      keep-alive cron, run its first GPU probe, and report back via
-      `send_message`.
-   3. Notify active peer/reviewer conversations (`send_message`) of the new
-      conversation ID.
-   4. **Gate**: Only after the relay session confirms its own keep-alive cron
-      and GPU control are active (`RUN_STATE_RUNNING` + confirmation),
-      verify via `manage_task` (`Action="list"`) and cancel old keep-alive crons
-      (`Action="kill"`), then
-      archive the old conversation via `UpdateConversation({"conversationId": "<old_conversation_id>", "annotations": {"archived": true}})`.
+与 `@skill:multi-session-research-ops` 对齐：当显卡已经开着、而待审分支正在等待盲审签字（`HOLD` 状态）或预判后续可能因代码小 Bug / 样本量不足补跑时，**不要让显卡干等空转**，但必须把计算严格锁在**与未审批代码、作废目录和 Holdout 测试集彻底隔离**的可复用预计算范围内：
+
+1. **允许的基础硬件热身与冻结基线**：
+   - 把模型权重与分词器预拉到本地缓存；
+   - 用合成/公开虚拟输入实测显存与吞吐探针（确认峰值 `<= 0.88 * VRAM` 且 OOM 减半兜底生效）；
+   - 跑 **already-frozen, `GO`-locked** 解耦基线或上游映射器：**MUST execute inside a separate isolated directory checked out at the `GO`-locked frozen commit SHA**（严禁在刚同步了未过审 `<commit_sha>` 的同一目录运行），或仅在通过 `git diff <frozen_sha> <commit_sha>` 证明 `zero shared loader/util/config changes` 后才允许运行。
+2. **三大可复用预计算优先项（绝不碰 Holdout 测试集或未定稿分支逻辑）**：
+   - **(a) 原始生成直存（`raw_generations.jsonl`）**：只要推理提示词与解码配置已锁定，所有 GPU 推理**必须优先逐题保存未解析的原始输出 `raw_generations.jsonl`**（按 `item_id` 存原始生成文本、`logprobs`、`tokens`、`finish_reason`）。这样后续哪怕发现 CPU 解析或计分脚本有 Bug，**只需几秒在 CPU 上重跑评分，不必重跑整轮显卡推理**；
+   - **(b) 仅依赖输入的共享缓存**：预计算与待审算法改动完全无关的共享中间产物，包括 `GO`-locked 冻结 SHA 下的固定基线原始生成、检索向量与 FAISS 索引、以及固定 system prompt 的 KV-cache 前缀；
+   - **(c) 已审批扩样本池的增量分片**：若预估后续需要扩充样本量，可先对**已获批的扩样本池**按 `item_id` 分片并开启幂等 `--resume` 预跑新增样本，后续扩表时直接复用已完成分片，避免重复计算已跑过的题目。
+3. **硬性缓存卫生防火墙（`input_fingerprint` 自动失效机制）**：
+   - 每一份预计算产物与缓存目录**必须**显式绑定并写入 `input_fingerprint`（由 `git SHA + prompt_template_hash + model_weights_sha + decode_params_sha` 联合哈希构成），且存放在独立隔离目录；
+   - **只要输入样本、提示词模板、模型权重或解码参数发生任何改动，`input_fingerprint` 必须自动判定失效并触发重算——严禁静默复用过期脏缓存！**
+4. **抢占切换与止损停卡**：
+   - 严禁在等待期偷跑 Holdout 评测或未过审分支评估；一旦 `GO_SMOKE` / `GO_FULL` 到达，立即优雅结束当前原子批次并马上切回 `P0` 主线实验；
+   - 若等待时间很长且已无安全的预计算可跑，立即停掉临时兜底卡（如 `40GB` `A100`）止损 CU。
+
+## 5. 保活、24 小时防回收备份与无损换窗交接
+
+1. **强制 25 分钟保活巡检**：接管或新开 Colab 运行时后，立即建一个 `*/25 * * * *` `IsDaemon=true` 定时任务做约 2 秒轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` 矩阵乘 + 检查日志与进程，自动拉回新产出的 `summary*.json` 与 `per_item*.jsonl`）。全部结果本地校验落盘后停卡并 `manage_task(Action="kill")` 取消守护任务。
+2. **24 小时防回收提前备份**：在接近 24 小时强制回收前或换卡前，提前拉回所有 `per_item*.jsonl`、`raw_generations.jsonl`、`summary*.json`、拟合好的 `*.pt` / LoRA 权重包及代码快照（`/tmp/*_sync.tar.gz`）。
+3. **无损跨会话交接**：上下文变重时，在 `scratch/` 写清完整交接单（含在线显卡、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单），用 `CreateConversation`（GPU 会话用 `"model": "gemini-4-hydrogen-high"`）起新会话接管保活与首轮探针，通过 `send_message` 通知同行/盲审会话，确认接替会话 `RUN_STATE_RUNNING` 且新守护任务已生效后，再停掉旧定时任务并归档旧会话。

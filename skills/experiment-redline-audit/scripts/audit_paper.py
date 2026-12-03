@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Zero-dependency paper, LaTeX, BibTeX, SVG, and exploration-isolation auditor.
+"""Zero-dependency paper, LaTeX, BibTeX, SVG/PDF/figure, and consistency auditor.
 
 Subcommands:
-  tex-sync       Generate number macros and audit .tex files for withdrawn numbers,
-                 residue blacklist, and optional strict table numbers.
-  bib-check      Brace-balanced BibTeX/BibLaTeX parser + .tex citation verifier.
-  svg-check      Verify explicit data-series/data-metric/data-value SVG elements
-                 against metrics JSON within tolerance.
-  claim-hygiene  Exploration firewall, exploratory label check, and opt-in vague-word scan.
+  tex-sync           Generate number macros and audit .tex files for withdrawn numbers,
+                     residue blacklist, and optional strict table numbers.
+  bib-check          Brace-balanced BibTeX/BibLaTeX parser, .tex citation verifier,
+                     and optional CrossRef/offline DOI verifier (--verify-doi).
+  svg-check          Verify explicit data-series/data-metric/data-value SVG elements
+                     against metrics JSON within tolerance.
+  svg-layout-check   Audit SVG schematic layout, canvas width, effective pt size,
+                     off-canvas text anchors, and forbidden/risky SVG elements.
+  pdf-text-check     Audit effective glyph sizes (Tf/Tm/cm) in plain/FlateDecode PDFs.
+  fig-lint           Static AST/regex preflight for Python plotting scripts.
+  consistency-sweep  Audit manuscript precision drift, rounding drift, term mixing,
+                     and equivalent physical/time unit mixing.
+  claim-hygiene      Exploration firewall, exploratory label check, and opt-in vague-word scan.
 
 Exit codes:
-  0  Passed with zero redline violations.
-  1  Redline violation detected.
-  2  Missing file, invalid arguments, malformed JSON/XML/BibTeX.
+  0  Passed with zero redline violations (and zero warnings under --strict).
+  1  Redline violation detected (or warning detected under --strict).
+  2  Missing file, invalid arguments, malformed JSON/XML/BibTeX, or network error.
 """
 
 from __future__ import annotations
@@ -26,6 +33,19 @@ import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from _paper_ext import ExtInputError  # noqa: E402
+from _paper_ext.bib_doi import verify_bib_dois  # noqa: E402
+from _paper_ext.consistency import run_consistency_sweep  # noqa: E402
+from _paper_ext.figure_audit import (  # noqa: E402
+    run_fig_lint,
+    run_pdf_text_check,
+    run_svg_layout_check,
+)
 
 
 class InputFormatError(Exception):
@@ -624,7 +644,18 @@ def extract_tex_citations(tex_text: str) -> list[str]:
     return list(dict.fromkeys(keys))
 
 
-def run_bib_check(*, bib_path: Path, tex_files: list[Path]) -> dict[str, Any]:
+def run_bib_check(
+    *,
+    bib_path: Path,
+    tex_files: list[Path],
+    verify_doi: bool = False,
+    timeout: float = 10.0,
+    offline_fixture: Path | None = None,
+    strict: bool = False,
+) -> dict[str, Any]:
+    if not verify_doi and not tex_files:
+        raise InputFormatError("--tex-files is required unless --verify-doi is passed")
+
     bib_text = _read_text(bib_path)
     entries, duplicate_keys = parse_bib(bib_text)
 
@@ -633,18 +664,51 @@ def run_bib_check(*, bib_path: Path, tex_files: list[Path]) -> dict[str, Any]:
         tex_text = _read_text(tex_path)
         cited_keys.extend(extract_tex_citations(tex_text))
     cited_unique = list(dict.fromkeys(cited_keys))
-    missing_keys = [k for k in cited_unique if k not in entries]
+    missing_keys = [k for k in cited_unique if k not in entries] if tex_files else []
 
     empty_bib = len(entries) == 0
-    passed = (not duplicate_keys) and (not missing_keys) and (not empty_bib)
-    return {
-        "passed": passed,
+    base_passed = (not duplicate_keys) and (not missing_keys) and (not empty_bib)
+    base_payload: dict[str, Any] = {
+        "passed": base_passed,
         "bib_file": str(bib_path),
         "n_entries": len(entries),
         "n_cited_keys": len(cited_unique),
         "duplicate_keys": duplicate_keys,
         "missing_keys": missing_keys,
         "empty_bib": empty_bib,
+    }
+    if not verify_doi:
+        return base_payload
+
+    violations: list[dict[str, Any]] = []
+    if empty_bib:
+        violations.append({"rule": "empty_bib", "file": str(bib_path), "detail": "BibTeX file has 0 entries"})
+    for dup_key in duplicate_keys:
+        violations.append({"rule": "duplicate_bib_key", "key": dup_key, "file": str(bib_path)})
+    for miss_key in missing_keys:
+        violations.append({"rule": "missing_citation_key", "key": miss_key, "file": str(bib_path)})
+
+    try:
+        doi_report = verify_bib_dois(
+            entries,
+            timeout=timeout,
+            offline_fixture=offline_fixture,
+        )
+    except ExtInputError as exc:
+        raise InputFormatError(str(exc)) from exc
+
+    violations.extend(doi_report["doi_violations"])
+    warnings: list[dict[str, Any]] = list(doi_report["doi_warnings"])
+    passed = (len(violations) == 0) and (not strict or len(warnings) == 0)
+    return {
+        **base_payload,
+        "passed": passed,
+        "strict": strict,
+        "checked_dois": doi_report["checked_dois"],
+        "skipped_no_doi": doi_report["skipped_no_doi"],
+        "violations": violations,
+        "warnings": warnings,
+        "doi_results": doi_report["doi_results"],
     }
 
 
@@ -1058,10 +1122,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_tex.add_argument("--strict-table-numbers", action="store_true", help="Flag un-macroed table/result numbers.")
 
     # bib-check
-    p_bib = subparsers.add_parser("bib-check", help="Verify .bib syntax/duplicates and .tex citations.")
+    p_bib = subparsers.add_parser("bib-check", help="Verify .bib syntax/duplicates, .tex citations, and optional DOIs.")
     p_bib.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
     p_bib.add_argument("--bib", type=Path, required=True, help="Path to .bib file.")
-    p_bib.add_argument("--tex-files", nargs="+", type=Path, required=True, help="Target .tex files.")
+    p_bib.add_argument("--tex-files", nargs="+", type=Path, default=[], help="Target .tex files.")
+    p_bib.add_argument("--verify-doi", action="store_true", help="Verify entry DOIs against CrossRef or offline fixture.")
+    p_bib.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout in seconds for CrossRef queries.")
+    p_bib.add_argument("--offline-fixture", type=Path, default=None, help="Offline JSON fixture mapping DOI -> CrossRef payload.")
+    p_bib.add_argument("--strict", action="store_true", help="Treat warnings as failures (exit 1).")
 
     # svg-check
     p_svg = subparsers.add_parser("svg-check", help="Verify annotated SVG values against metrics JSON.")
@@ -1074,6 +1142,36 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow SVGs with zero annotated elements without failing.",
     )
+
+    # svg-layout-check
+    p_svg_layout = subparsers.add_parser("svg-layout-check", help="Audit SVG layout, font sizes, anchors, and safety.")
+    p_svg_layout.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
+    p_svg_layout.add_argument("--svg-files", nargs="+", type=Path, required=True, help="Target .svg files.")
+    p_svg_layout.add_argument("--max-width-mm", type=float, default=183.0, help="Max allowed canvas width in mm.")
+    p_svg_layout.add_argument("--min-font-pt", type=float, default=5.0, help="Minimum effective font size in pt.")
+    p_svg_layout.add_argument("--max-font-pt", type=float, default=7.0, help="Maximum ordinary font size in pt.")
+    p_svg_layout.add_argument("--strict", action="store_true", help="Treat warnings as failures (exit 1).")
+
+    # pdf-text-check
+    p_pdf = subparsers.add_parser("pdf-text-check", help="Audit effective glyph sizes in PDF content streams.")
+    p_pdf.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
+    p_pdf.add_argument("--pdf-files", nargs="+", type=Path, required=True, help="Target .pdf files.")
+    p_pdf.add_argument("--min-font-pt", type=float, default=5.0, help="Minimum effective font size in pt.")
+    p_pdf.add_argument("--max-font-pt", type=float, default=7.0, help="Maximum ordinary font size in pt.")
+    p_pdf.add_argument("--check-spacing", action="store_true", help="Flag non-zero Tc/Tw character/word spacing.")
+    p_pdf.add_argument("--strict", action="store_true", help="Treat warnings as failures (exit 1).")
+
+    # fig-lint
+    p_fig = subparsers.add_parser("fig-lint", help="Static AST/regex preflight for Python plotting scripts.")
+    p_fig.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
+    p_fig.add_argument("--py-files", nargs="+", type=Path, required=True, help="Target .py plotting files.")
+    p_fig.add_argument("--strict", action="store_true", help="Treat warnings as failures (exit 1).")
+
+    # consistency-sweep
+    p_cons = subparsers.add_parser("consistency-sweep", help="Audit numeric precision, rounding drift, terms, and units.")
+    p_cons.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
+    p_cons.add_argument("--files", nargs="+", type=Path, required=True, help="Target .tex/.md manuscript files.")
+    p_cons.add_argument("--strict", action="store_true", help="Treat warnings as failures (exit 1).")
 
     # claim-hygiene
     p_ch = subparsers.add_parser("claim-hygiene", help="Exploration firewall, exploratory labels, vague words.")
@@ -1095,7 +1193,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _emit(payload: dict[str, Any], *, use_json: bool) -> None:
     if use_json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
     else:
         status = "PASS" if payload.get("passed") else "FAIL"
         print(f"[{status}] " + ", ".join(f"{k}={v}" for k, v in payload.items() if k != "passed"))
@@ -1118,13 +1216,46 @@ def main(argv: list[str] | None = None) -> int:
                 strict_table_numbers=args.strict_table_numbers,
             )
         elif args.subcommand == "bib-check":
-            res = run_bib_check(bib_path=args.bib, tex_files=args.tex_files)
+            res = run_bib_check(
+                bib_path=args.bib,
+                tex_files=args.tex_files,
+                verify_doi=args.verify_doi,
+                timeout=args.timeout,
+                offline_fixture=args.offline_fixture,
+                strict=args.strict,
+            )
         elif args.subcommand == "svg-check":
             res = run_svg_check(
                 metrics_path=args.metrics,
                 svg_files=args.svg_files,
                 tol=args.tol,
                 allow_empty=args.allow_empty,
+            )
+        elif args.subcommand == "svg-layout-check":
+            res = run_svg_layout_check(
+                svg_files=args.svg_files,
+                max_width_mm=args.max_width_mm,
+                min_font_pt=args.min_font_pt,
+                max_font_pt=args.max_font_pt,
+                strict=args.strict,
+            )
+        elif args.subcommand == "pdf-text-check":
+            res = run_pdf_text_check(
+                pdf_files=args.pdf_files,
+                min_font_pt=args.min_font_pt,
+                max_font_pt=args.max_font_pt,
+                check_spacing=args.check_spacing,
+                strict=args.strict,
+            )
+        elif args.subcommand == "fig-lint":
+            res = run_fig_lint(
+                py_files=args.py_files,
+                strict=args.strict,
+            )
+        elif args.subcommand == "consistency-sweep":
+            res = run_consistency_sweep(
+                files=args.files,
+                strict=args.strict,
             )
         elif args.subcommand == "claim-hygiene":
             res = run_claim_hygiene(args)
@@ -1134,9 +1265,9 @@ def main(argv: list[str] | None = None) -> int:
         _emit(res, use_json=use_json)
         return 0 if res["passed"] else 1
 
-    except InputFormatError as exc:
+    except (InputFormatError, ExtInputError) as exc:
         if use_json:
-            print(json.dumps({"passed": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+            print(json.dumps({"passed": False, "error": str(exc)}, indent=2, ensure_ascii=False, allow_nan=False))
         else:
             print(f"[ERROR] {exc}", file=sys.stderr)
         return 2

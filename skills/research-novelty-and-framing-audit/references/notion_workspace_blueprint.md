@@ -86,3 +86,35 @@ Follow these verified constraints whenever calling `notion-create-database`, `no
    - Put the row/page title in `properties` (the `TITLE` column), not as a redundant `# H1` heading inside `content`.
    - Backtick-wrap or escape literal angle-bracket tags such as `` `<think>` `` / `` `</think>` `` so Notion does not parse them as raw HTML tags.
 5. **Use `data_source_id` as `parent`**: After creating or locating a database, call `notion-fetch` on the database first to obtain its `data_source_id` (`collection://...` UUID), and pass `{ "type": "data_source_id", "data_source_id": "..." }` as `parent` when inserting rows with `notion-create-pages`.
+
+---
+
+## 4. 异常与翻车记录单（Anomaly Log）与本地降级模板
+
+当实验、烟雾测试或数据处理出现意外（如显存溢出、梯度崩塌、数据/提示词泄露、评测脚本异常、结果剧烈波动或外部接口故障）时，除在 `实验与消融记录库` 的 `备注与异常` 栏留痕外，建议在 Notion 子页面或本地 `anomaly_log.md` 按以下统一格式追加记录。
+
+**模糊参数零猜测铁律**：凡是记录时发现实验条件、超参数、随机种子、采样温度、显卡型号或数据集版本有缺失或表述含糊，**必须主动向用户追问核实**，严禁自行猜测或按常见默认值代填写入日志。
+
+### 本地 Markdown 降级模板（`anomaly_log.md`）
+
+```yaml
+---
+date: YYYY-MM-DD
+related_exp: EXP-YYYYMMDD-001
+anomaly_type: 脚本故障 / 显存或算力异常 / 数据或评测泄露 / 结果异常 / 外部依赖故障
+severity: 低 / 中 / 高
+status: 待处理 / 已处理 / 需复查
+---
+
+## 描述
+[客观记录观察到的异常现象、报错信息、影响样本范围及复现条件]
+
+## 影响
+[评估该异常对当前结论、基线公平性或已产生成果的可信度影响]
+
+## 处理
+[记录已执行的止损动作、代码修复提交或数据重跑范围]
+
+## 备注
+[写明后续复查节点或待用户确认的缺失参数]
+```

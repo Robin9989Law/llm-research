@@ -241,6 +241,7 @@ Delegate via `invoke_subagent`:
      (a) Model & tokenizer cache warmup (download weights/tokenizers into local cache);
      (b) Real VRAM / KV-cache / chat-template / throughput hardware probe on synthetic or public dummy inputs (verify peak `<= 0.88 * VRAM` and OOM batch-halving fallback);
      (c) Already-`GO`-locked, frozen decoupled upstream baseline or mapper fit (`<frozen_baseline_cmd_or_none>`, sharing zero code/input/output-dir dependency with the pending branch): MUST execute in a **separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced in Step 2 to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
+     (d) Fingerprint-isolated reusable precomputation (NEVER touch Holdout or unapproved model logic): save unparsed `raw_generations.jsonl` (raw text/logprobs/tokens per `item_id` so CPU parser/scorer fixes skip GPU reruns), input-only shared caches (embeddings/FAISS indices, fixed system-prompt KV prefixes), and approved expansion-pool `item_id` shards with `--resume`. Every artifact MUST bind `input_fingerprint` (`git SHA + prompt_template_hash + model_weights_sha + decode_params_sha`) in an isolated cache dir and auto-invalidate/recompute on any mismatch (NEVER reuse stale cache).
    - Hard prohibitions:
      - NEVER run the pending/unapproved branch's Smoke or Full Eval;
      - NEVER touch Holdout splits (avoid `HOLDOUT_CONTAMINATION`);
@@ -370,4 +371,44 @@ Edit Status: `FROZEN` | GPU Status: `HOLD`
 - `scope_locked`: "<锁定后的工程/范围边界>"
 - `required_claim_disclosure`: "<用户接受的局限性必须显式披露为 CONDITIONAL (NARROWER)>"
 - `GPU Status`: `HOLD`（直至上述字段全部填实并经双方记录后方可按裁决路径解除）
+```
+
+---
+
+## (g) 可复用指纹预计算与异常记录单模板 (`input_fingerprint` + Anomaly Log)
+
+以下模板仅供多会话汇报、GPU 交接与异常追踪使用（均使用 ```` ```text ```` 代码块；遇到缺失或模糊的参数/超参，先追问确认，**严禁自行猜填**）。
+
+### 1. 指纹隔离预计算交接单 (`Reusable Precomputation Handoff`)
+
+```text
+[REUSABLE PRECOMPUTE HANDOFF]
+Isolated Cache Dir: `<isolated_cache_dir>` (strictly separate from pending `<commit_sha>` & Holdout)
+Artifact Kind: `<raw_generations.jsonl | shared_embeddings_or_kv_prefix | approved_expansion_shards | frozen_go_baseline>`
+Item Scope: `<approved_split_or_expansion_pool_only; NEVER Holdout>` (idempotent `--resume` enabled: `<yes/no>`)
+
+Hard Cache-Hygiene Fingerprint (`input_fingerprint`):
+- `git_sha`: `<frozen_or_input_sha>`
+- `prompt_template_hash`: `<sha256>`
+- `model_weights_sha`: `<sha256_or_hf_rev>`
+- `decode_params_sha`: `<sha256>`
+- Combined `input_fingerprint`: `<combined_sha256>`
+- Auto-Invalidation Policy: Any change to inputs, prompt templates, weights, or decode config MUST invalidate and recompute — NEVER silently reuse stale cache.
+
+Reuse Guarantee:
+- If CPU parser/grader bug is fixed, re-score directly from `raw_generations.jsonl` on CPU without re-running GPU inference.
+- Pending ambiguous params/hyperparams: `<none | LIST_AND_ASK_USER_BEFORE_LAUNCH>`
+```
+
+### 2. 结构化异常与翻车记录单 (`Anomaly Log`)
+
+```text
+[ANOMALY LOG]
+- timestamp: `<YYYY-MM-DD HH:mm>`
+- step_or_arm: `<stage_and_arm_name>`
+- symptom: `<objective_failure_symptom_or_truncation_spike>`
+- vram_or_exit_code: `<e.g. 94.2/96 GiB | exit=137>`
+- suspected_cause: `<root_cause_clue_with_file_line_or_log>`
+- action_taken: `<quarantine_oom_halve_or_fix_applied>`
+- invalidated_outputs: `<exact_paths_quarantined_and_blocked_from_resume>`
 ```

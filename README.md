@@ -17,9 +17,19 @@ End-to-end adversarial research audit and execution toolkit for ML/LLM projects,
   - `multi-session-research-ops`: New-project 3-session bootstrap (`Coordinator` main window + spawned `Blind Reviewer` & `GPU Experiment Runner` peers via `@skill:conversations`), main-session coding-subagent delegation, `HOLD` & `STOP & FIX -> Archive -> Re-Audit` recovery, Smoke-before-Scale gating, and compute-priority scheduling.
     - `references/handoff_templates.md`: Four ready-to-send handoff templates (Coding Subagent dispatch brief, Reviewer `commit SHA` submission, GPU Executor four-state messages, and compute-priority escalation).
 
-## Separation with Global Rules
+## Separation with Global Rules & Installation
 
-General epistemic principles (fact-grounding, epistemic boundaries, sobriety, verify-before-asserting) stay always-on in `~/.gemini/config/rules/epistemic-discipline.md` with zero duplication. Research-specific rules live inside this plugin so you can toggle them together with `agy plugin enable/disable llm-research`.
+General epistemic principles (fact-grounding, epistemic boundaries, sobriety, verify-before-asserting) are stored in `global-rules/epistemic-discipline.md` and installed into `~/.gemini/config/rules/epistemic-discipline.md` so they remain always-on globally with zero duplication. Research-specific rules live inside `rules/AGENTS.md` so you can toggle them together with `agy plugin enable/disable llm-research`.
+
+### Install on a New Machine
+
+```bash
+git clone https://github.com/Robin9989Law/llm-research.git
+cd llm-research
+bash ./scripts/install.sh
+```
+
+`scripts/install.sh` syncs the plugin to `~/.gemini/config/plugins/llm-research`, installs `epistemic-discipline.md` into `~/.gemini/config/rules/epistemic-discipline.md` (backing up any modified existing file first), and runs `agy plugin validate --strict`. In addition, the bundled `hooks.json` (`SessionStart` via `scripts/ensure_global_rules.py`) automatically provisions `epistemic-discipline.md` into `~/.gemini/config/rules/` if absent on first session startup.
 
 ## Updating & Extending
 

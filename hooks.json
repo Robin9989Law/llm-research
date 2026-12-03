@@ -1,0 +1,11 @@
+{
+  "llm-research-global-rules": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/ensure_global_rules.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -42,7 +42,7 @@ RESPONSE_MACROS: tuple[str, ...] = ("AuthorResponse", "authorresponse", "respons
 MARKUP_MACROS: tuple[str, ...] = ("revised", "added", "changed")
 DELETION_MACROS: tuple[str, ...] = ("deletedtext", "deleted")
 
-INPUT_PATTERN = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+INPUT_PATTERN = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:input|include)\s*\{([^{}]+)\}")
 DOC_BEGIN_RE = re.compile(r"\\begin\s*\{\s*document\s*\}")
 DOC_END_RE = re.compile(r"\\end\s*\{\s*document\s*\}")
 COMMENT_LINE_KEEP_ANCHOR_RE = re.compile(
@@ -84,11 +84,19 @@ def _read_text(path: Path) -> str:
         raise InputFormatError(f"Cannot read file {path}: {exc}") from exc
 
 
+def _include_candidates(base_dir: Path | None, target: Path) -> list[Path]:
+    base = target if base_dir is None else base_dir / target
+    if base.suffix == ".tex":
+        return [base]
+    return [base.with_name(base.name + ".tex"), base]
+
+
 def read_latex_project(
     path: Path,
     ancestors: tuple[Path, ...] = (),
     *,
     preserve_reviewer_anchors: bool = False,
+    root_dir: Path | None = None,
 ) -> str:
     """Recursively read a LaTeX file and expand \\input/\\include with cycle and missing checks."""
     resolved = path.resolve()
@@ -98,34 +106,42 @@ def read_latex_project(
     if not resolved.is_file():
         raise InputFormatError(f"File not found: {path}")
 
+    project_root = root_dir if root_dir is not None else resolved.parent
     text = strip_comments(
         _read_text(resolved),
         preserve_reviewer_anchors=preserve_reviewer_anchors,
     )
 
     def _expand(match: re.Match[str]) -> str:
-        raw_target = match.group(1).strip()
+        prefix = match.group(1)
+        raw_target = match.group(2).strip()
         if not raw_target or "\\" in raw_target:
             raise InputFormatError(
                 f"Invalid or dynamic LaTeX include target {raw_target!r} in {resolved}"
             )
         target = Path(raw_target)
-        if not target.is_absolute():
-            target = resolved.parent / target
-        candidates = (
-            [target]
-            if target.suffix == ".tex"
-            else [target.with_name(target.name + ".tex"), target]
-        )
+        if target.is_absolute():
+            search_roots: list[Path | None] = [None]
+        else:
+            search_roots = [project_root]
+            if resolved.parent != project_root:
+                search_roots.append(resolved.parent)
+
+        candidates = [
+            cand
+            for root in search_roots
+            for cand in _include_candidates(root, target)
+        ]
         found = next((cand for cand in candidates if cand.is_file()), None)
         if found is None:
             raise InputFormatError(
                 f"Missing LaTeX include target {raw_target!r} (referenced from {resolved})"
             )
-        return read_latex_project(
+        return prefix + read_latex_project(
             found,
             (*ancestors, resolved),
             preserve_reviewer_anchors=preserve_reviewer_anchors,
+            root_dir=project_root,
         )
 
     return INPUT_PATTERN.sub(_expand, text)
@@ -163,6 +179,17 @@ def matching_brace(text: str, opening: int) -> int | None:
     return None
 
 
+def _macro_pattern(
+    macro_names: tuple[str, ...],
+    *,
+    allow_optional_bracket: bool = False,
+) -> re.Pattern[str]:
+    """Compile a regex matching unescaped LaTeX macros while preserving preceding even backslashes."""
+    names = "|".join(re.escape(name) for name in macro_names)
+    opt_arg = r"(?:\s*\[[^\[\]]*\])?" if allow_optional_bracket else ""
+    return re.compile(rf"(?<!\\)((?:\\\\)*)\\({names}){opt_arg}\s*\{{")
+
+
 def extract_macro_arguments(
     text: str,
     macro_names: tuple[str, ...],
@@ -171,25 +198,29 @@ def extract_macro_arguments(
     names = tuple(dict.fromkeys(macro_names))
     if not names:
         return []
-    pattern = re.compile(
-        r"(?<!\\)\\(" + "|".join(re.escape(name) for name in names) + r")\s*\{"
-    )
+    pattern = _macro_pattern(names)
     results: list[tuple[str, str]] = []
     for match in pattern.finditer(text):
         opening = match.end() - 1
         closing = matching_brace(text, opening)
-        if closing is not None:
-            results.append((match.group(1), text[opening + 1 : closing]))
+        if closing is None:
+            raise InputFormatError(
+                f"Unclosed '{{' argument in \\{match.group(2)} macro"
+            )
+        results.append((match.group(2), text[opening + 1 : closing]))
     return results
 
 
-def _unwrap_single_arg_macros(text: str, macro_names: tuple[str, ...]) -> str:
+def _rewrite_single_arg_macros(
+    text: str,
+    macro_names: tuple[str, ...],
+    *,
+    keep_inner: bool,
+) -> str:
     names = tuple(dict.fromkeys(macro_names))
     if not names:
         return text
-    pattern = re.compile(
-        r"(?<!\\)\\(" + "|".join(re.escape(name) for name in names) + r")\s*\{"
-    )
+    pattern = _macro_pattern(names, allow_optional_bracket=True)
     while True:
         match = pattern.search(text)
         if not match:
@@ -197,41 +228,17 @@ def _unwrap_single_arg_macros(text: str, macro_names: tuple[str, ...]) -> str:
         opening = match.end() - 1
         closing = matching_brace(text, opening)
         if closing is None:
-            return text
-        text = text[: match.start()] + text[opening + 1 : closing] + text[closing + 1 :]
-
-
-def _remove_single_arg_macros(text: str, macro_names: tuple[str, ...]) -> str:
-    names = tuple(dict.fromkeys(macro_names))
-    if not names:
-        return text
-    pattern = re.compile(
-        r"(?<!\\)\\(" + "|".join(re.escape(name) for name in names) + r")\s*\{"
-    )
-    while True:
-        match = pattern.search(text)
-        if not match:
-            return text
-        opening = match.end() - 1
-        closing = matching_brace(text, opening)
-        if closing is None:
-            return text
-        text = text[: match.start()] + text[closing + 1 :]
+            raise InputFormatError(
+                f"Unclosed '{{' argument in \\{match.group(2)} macro"
+            )
+        replacement = text[opening + 1 : closing] if keep_inner else ""
+        text = text[: match.start()] + match.group(1) + replacement + text[closing + 1 :]
 
 
 def _strip_textcolor_and_color(text: str) -> str:
-    color_re = re.compile(r"(?<!\\)\\color\s*\{")
-    while True:
-        match = color_re.search(text)
-        if not match:
-            break
-        opening = match.end() - 1
-        closing = matching_brace(text, opening)
-        if closing is None:
-            break
-        text = text[: match.start()] + text[closing + 1 :]
+    text = _rewrite_single_arg_macros(text, ("color",), keep_inner=False)
 
-    textcolor_re = re.compile(r"(?<!\\)\\textcolor\s*\{")
+    textcolor_re = _macro_pattern(("textcolor",), allow_optional_bracket=True)
     while True:
         match = textcolor_re.search(text)
         if not match:
@@ -239,25 +246,25 @@ def _strip_textcolor_and_color(text: str) -> str:
         first_open = match.end() - 1
         first_close = matching_brace(text, first_open)
         if first_close is None:
-            break
+            raise InputFormatError("Unclosed '{' in color argument of \\textcolor macro")
         rest = text[first_close + 1 :]
         ws_len = len(rest) - len(rest.lstrip())
         second_open = first_close + 1 + ws_len
         if second_open >= len(text) or text[second_open] != "{":
-            break
+            raise InputFormatError("Missing second '{...}' text argument in \\textcolor macro")
         second_close = matching_brace(text, second_open)
         if second_close is None:
-            break
+            raise InputFormatError("Unclosed '{' in text argument of \\textcolor macro")
         inner = text[second_open + 1 : second_close]
-        text = text[: match.start()] + inner + text[second_close + 1 :]
+        text = text[: match.start()] + match.group(1) + inner + text[second_close + 1 :]
 
     return text
 
 
 def strip_revision_markup(text: str) -> str:
     """Remove deleted spans and unwrap added/revised/color markup in redline LaTeX."""
-    text = _remove_single_arg_macros(text, DELETION_MACROS)
-    text = _unwrap_single_arg_macros(text, MARKUP_MACROS)
+    text = _rewrite_single_arg_macros(text, DELETION_MACROS, keep_inner=False)
+    text = _rewrite_single_arg_macros(text, MARKUP_MACROS, keep_inner=True)
     text = _strip_textcolor_and_color(text)
     return text
 

@@ -98,6 +98,7 @@ def clean_latex_text(raw: str) -> str:
     s = raw
     for src, dst in _SPECIAL_LATEX_REPLACEMENTS:
         s = s.replace(src, dst)
+    s = re.sub(r"\\([ij])(?![A-Za-z])", r"\1", s)
     for _ in range(3):
         s = _ACCENT_CMD_BRACED_RE.sub(r"\2", s)
         s = _ACCENT_CMD_BARE_RE.sub(r"\2", s)
@@ -289,6 +290,36 @@ def _fetch_crossref_work(norm_doi: str, *, timeout: float) -> tuple[int, dict[st
     return status, parsed
 
 
+def _validate_crossref_payload(
+    norm_doi: str,
+    payload: dict[str, Any],
+    *,
+    default_status: int = 200,
+    allow_404: bool = False,
+) -> int:
+    err_val = payload.get("error")
+    if err_val is not None and err_val != "" and err_val is not False:
+        raise ExtInputError(f"CrossRef error for DOI {norm_doi!r}: {err_val!r}")
+
+    if "status" not in payload:
+        return default_status
+
+    raw_status = payload["status"]
+    if isinstance(raw_status, bool):
+        raise ExtInputError(f"Invalid CrossRef status for DOI {norm_doi!r}: {raw_status!r}")
+    if isinstance(raw_status, int):
+        if raw_status == 200:
+            return 200
+        if allow_404 and raw_status == 404:
+            return 404
+        raise ExtInputError(f"Invalid CrossRef status for DOI {norm_doi!r}: {raw_status!r}")
+    if isinstance(raw_status, str):
+        if raw_status.strip().lower() == "ok":
+            return 200
+        raise ExtInputError(f"Invalid CrossRef status for DOI {norm_doi!r}: {raw_status!r}")
+    raise ExtInputError(f"Invalid CrossRef status for DOI {norm_doi!r}: {raw_status!r}")
+
+
 def verify_bib_dois(
     entries: dict[str, dict[str, str]],
     *,
@@ -315,7 +346,18 @@ def verify_bib_dois(
 
         norm_doi = normalize_doi(raw_doi)
         if not norm_doi:
-            skipped_no_doi.append(key)
+            checked_dois += 1
+            violations.append(
+                {
+                    "rule": "doi_invalid_format",
+                    "key": key,
+                    "raw_doi": raw_doi,
+                    "detail": f"DOI field {raw_doi!r} is empty after stripping URL/scheme prefix",
+                }
+            )
+            doi_results.append(
+                {"key": key, "doi": "", "raw_doi": raw_doi, "status": None, "matched": False}
+            )
             continue
 
         checked_dois += 1
@@ -326,15 +368,14 @@ def verify_bib_dois(
             elif not isinstance(record, dict):
                 raise ExtInputError(f"Invalid fixture entry for DOI {norm_doi!r}: expected object")
             else:
-                raw_status = record.get("status", 200)
-                if isinstance(raw_status, bool) or not isinstance(raw_status, int):
-                    raise ExtInputError(f"Invalid fixture status for DOI {norm_doi!r}: {raw_status!r}")
-                status = raw_status
-                if status >= 400 and status != 404:
-                    raise ExtInputError(f"CrossRef HTTP {status} simulated in fixture for DOI {norm_doi!r}")
+                status = _validate_crossref_payload(norm_doi, record, default_status=200, allow_404=True)
                 payload = record
         else:
             status, payload = _fetch_crossref_work(norm_doi, timeout=timeout)
+            if status != 404:
+                status = _validate_crossref_payload(
+                    norm_doi, payload, default_status=status, allow_404=False
+                )
 
         if status == 404:
             violations.append(

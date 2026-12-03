@@ -43,14 +43,26 @@ GENERIC_PAGE_MARKER_RE = re.compile(r"(?<!printed\s)\bpp?\.\s*(?=[-+]?\d|[A-Za-z
 PDF_PAGE_VALUE_RE = re.compile(
     r"\s*(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–—]\s*\d+)?)*)"
 )
-TRAILING_BAD_PAGE_TAIL_RE = re.compile(r"\s*(?:[\w.\-–—]|[,;]\s*[-+]?\d)")
+TRAILING_BAD_PAGE_TAIL_RE = re.compile(r"(?:[\w\-–—]|\.\w|[,;]\s*[-+]?\d)")
 
 LABELED_ITEM_RE = re.compile(
-    r"^(?:(?P<fig>Figure|Fig\.?|图)|(?P<tab>Table|Tab\.?|表)|(?P<eq>Equation|Eq\.?|公式))\s*"
-    r"(?P<num>[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?)$",
+    r"^(?:(?P<fig>Figures?|Figs?\.?|图)|(?P<tab>Tables?|Tabs?\.?|表)|(?P<eq>Equations?|Eqs?\.?|公式))\s*"
+    r"(?:\(\s*(?P<pnum>[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?)\s*\)|(?P<num>[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?))$",
     re.I,
 )
-BARE_NUM_RE = re.compile(r"^[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?$")
+BARE_NUM_RE = re.compile(
+    r"^(?:\(\s*(?P<pnum>[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?)\s*\)|(?P<num>[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?))$"
+)
+_KIND_PREFIXES: dict[str, str] = {
+    "Figure": r"(?:(?<![A-Za-z0-9_.])(?:Figures?|Figs?\.?)|图)",
+    "Table": r"(?:(?<![A-Za-z0-9_.])(?:Tables?|Tabs?\.?)|表)",
+    "Equation": r"(?:(?<![A-Za-z0-9_.])(?:Equations?|Eqs?\.?)|公式)",
+}
+_PLURAL_ITEM_RE_SRC = (
+    r"(?:\(\s*[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?(?:\s*\([A-Za-z]\))?\s*\)"
+    r"|[A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?(?:\([A-Za-z]\))?)"
+)
+_PLURAL_SEP_RE_SRC = r"(?:\s*(?:,\s*(?:and|or)\b|,|&|\band\b|\bor\b|、|和|与)\s*)"
 
 
 class InputSchemaError(ValueError):
@@ -177,7 +189,7 @@ def _collect_pointers(note_text: str) -> list[dict[str, Any]]:
         pointers.append(
             {
                 "raw": snippet.strip(),
-                "inner": snippet,
+                "inner": note_text[pos:line_end],
                 "in_paper_tag": False,
             }
         )
@@ -190,14 +202,18 @@ def _validate_page_ranges(
     marker_re: re.Pattern[str],
     max_pdf_pages: int | None,
     available_pages: set[int] | None,
+    *,
+    raw_display: str | None = None,
+    first_only: bool = False,
 ) -> list[str]:
     """Validate page numbers/ranges in one pointer string; return error descriptions."""
     errors: list[str] = []
+    display = (raw_display if raw_display is not None else pointer_text).strip()
     for marker in marker_re.finditer(pointer_text):
         tail = pointer_text[marker.end() :]
         val_match = PDF_PAGE_VALUE_RE.match(tail)
         if val_match is None or TRAILING_BAD_PAGE_TAIL_RE.match(tail[val_match.end() :]):
-            errors.append(f"Malformed PDF page pointer: '{pointer_text.strip()}'")
+            errors.append(f"Malformed PDF page pointer: '{display}'")
             return errors
 
         parts = re.split(r"\s*[,;]\s*", val_match.group(1))
@@ -206,45 +222,55 @@ def _validate_page_ranges(
             start = int(endpoints[0])
             end = int(endpoints[-1])
             if start < 1 or end < start:
-                errors.append(f"Invalid PDF page range ({start}-{end}) in '{pointer_text.strip()}'")
+                errors.append(f"Invalid PDF page range ({start}-{end}) in '{display}'")
                 return errors
             if max_pdf_pages is not None and end > max_pdf_pages:
                 errors.append(
-                    f"Out-of-range PDF page {end} > max_pdf_pages ({max_pdf_pages}) in '{pointer_text.strip()}'"
+                    f"Out-of-range PDF page {end} > max_pdf_pages ({max_pdf_pages}) in '{display}'"
                 )
                 return errors
             if available_pages is not None:
                 missing_pages = [p for p in range(start, end + 1) if p not in available_pages]
                 if missing_pages:
                     errors.append(
-                        f"PDF page(s) {missing_pages} not in manifest available_pages in '{pointer_text.strip()}'"
+                        f"PDF page(s) {missing_pages} not in manifest available_pages in '{display}'"
                     )
                     return errors
+        if first_only:
+            break
     return errors
+
+
+def _compile_kind_coverage_pattern(kind: str, raw_num: str) -> re.Pattern[str]:
+    """Build a boundary-safe regex supporting singular/plural, Eq. (1), and sub-panels."""
+    num = re.escape(raw_num)
+    subpanel = r"(?:[A-Za-z]|\([A-Za-z]\))?" if raw_num[-1].isdigit() else ""
+    boundary = r"(?![\dA-Za-z]|(?:\.\d))"
+    target = rf"(?:\(\s*{num}{subpanel}{boundary}\s*\)|{num}{subpanel}{boundary}){boundary}"
+    prefix = _KIND_PREFIXES[kind]
+    return re.compile(
+        rf"{prefix}\s*(?:{_PLURAL_ITEM_RE_SRC}{_PLURAL_SEP_RE_SRC})*{target}",
+        re.I,
+    )
 
 
 def _build_coverage_pattern(label: str, default_kind: str) -> re.Pattern[str]:
     """Build a boundary-safe regex so e.g. `Figure 10` never matches `Figure 1`."""
     match = LABELED_ITEM_RE.match(label)
     if match:
-        num = re.escape(match.group("num"))
+        raw_num = match.group("num") or match.group("pnum")
         if match.group("fig"):
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Figure|Fig\.?)\s*{num}|图\s*{num})"
+            kind = "Figure"
         elif match.group("tab"):
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Table|Tab\.?)\s*{num}|表\s*{num})"
+            kind = "Table"
         else:
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Equation|Eq\.?)\s*{num}|公式\s*{num})"
-        return re.compile(rf"{body}(?![\dA-Za-z]|(?:\.\d))", re.I)
+            kind = "Equation"
+        return _compile_kind_coverage_pattern(kind, raw_num)
 
-    if BARE_NUM_RE.match(label):
-        num = re.escape(label)
-        if default_kind == "Figure":
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Figure|Fig\.?)\s*{num}|图\s*{num})"
-        elif default_kind == "Table":
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Table|Tab\.?)\s*{num}|表\s*{num})"
-        else:
-            body = rf"(?:(?<![A-Za-z0-9_.])(?:Equation|Eq\.?)\s*{num}|公式\s*{num})"
-        return re.compile(rf"{body}(?![\dA-Za-z]|(?:\.\d))", re.I)
+    bare_match = BARE_NUM_RE.match(label)
+    if bare_match:
+        raw_num = bare_match.group("num") or bare_match.group("pnum")
+        return _compile_kind_coverage_pattern(default_kind, raw_num)
 
     escaped = re.escape(label)
     prefix = r"(?<![A-Za-z0-9_.])" if re.match(r"^[A-Za-z0-9]", label) else ""
@@ -294,7 +320,14 @@ def audit_note(
             if PDF_PAGE_MARKER_RE.search(inner):
                 pdf_pointer_count += 1
                 violations.extend(
-                    _validate_page_ranges(inner, PDF_PAGE_MARKER_RE, max_pdf_pages, available_pages)
+                    _validate_page_ranges(
+                        inner,
+                        PDF_PAGE_MARKER_RE,
+                        max_pdf_pages,
+                        available_pages,
+                        raw_display=ptr["raw"],
+                        first_only=not ptr["in_paper_tag"],
+                    )
                 )
             elif GENERIC_PAGE_MARKER_RE.search(inner):
                 pdf_pointer_count += 1
@@ -302,13 +335,24 @@ def audit_note(
                     f"Page pointer omits explicit 'PDF p.' prefix: {ptr['raw']}"
                 )
                 violations.extend(
-                    _validate_page_ranges(inner, GENERIC_PAGE_MARKER_RE, max_pdf_pages, available_pages)
+                    _validate_page_ranges(
+                        inner,
+                        GENERIC_PAGE_MARKER_RE,
+                        max_pdf_pages,
+                        available_pages,
+                        raw_display=ptr["raw"],
+                        first_only=not ptr["in_paper_tag"],
+                    )
                 )
         if manifest is None:
             warnings.append(
                 "No --manifest supplied; PDF page bounds and figure/table/equation coverage were not checked."
             )
-        elif pdf_pointer_count == 0 and checked_pointers > 0:
+        if checked_pointers == 0:
+            violations.append(
+                "missing_page_pointers: No '[Paper: ...]' or 'PDF p.' pointers found in 'page-grounded' mode."
+            )
+        elif pdf_pointer_count == 0:
             warnings.append(
                 "No PDF page pointer found in 'page-grounded' mode."
             )

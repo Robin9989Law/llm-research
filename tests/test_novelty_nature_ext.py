@@ -210,10 +210,10 @@ def test_audit_paper_card_figure10_does_not_satisfy_figure1_counterexample(tmp_p
         encoding="utf-8",
     )
 
-    # Counterexample: mentions Figure 10, Table 10, Eq. 10 — NONE of Figure 1 / Table 1 / Eq. 1!
+    # Counterexample: mentions Figure 10, Fig. 10a, Table 10, Eq. 10 — NONE of Figure 1 / Table 1 / Eq. 1!
     note_bad = tmp_path / "note_bad.md"
     note_bad.write_text(
-        "# Reading Note\n[Paper: PDF p. 5] discusses Figure 10, Fig. 1a, Table 10, and Eq. 10.\n",
+        "# Reading Note\n[Paper: PDF p. 5] discusses Figure 10, Fig. 10a, Table 10, and Eq. 10.\n",
         encoding="utf-8",
     )
     res_bad = _run_auditor(
@@ -273,3 +273,139 @@ def test_audit_paper_card_strict_and_exit_2_errors(tmp_path: Path):
     # Invalid mode -> exit 2
     res_mode = _run_auditor("--note", str(note), "--mode", "invalid-mode")
     assert res_mode.returncode == 2
+
+
+def test_audit_paper_card_prose_after_page_number_passes_and_attached_junk_fails(tmp_path: Path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"max_pdf_pages": 12}), encoding="utf-8")
+
+    for idx, good_text in enumerate(
+        (
+            "# Reading Note\nAs shown on PDF p. 3 of the paper, the baseline degrades.\n",
+            "# Reading Note\n[Paper: PDF p. 3 Section 2] reports the main table.\n",
+            "# Reading Note\nAs shown on PDF p. 3. Next sentence continues.\n",
+        )
+    ):
+        note = tmp_path / f"good_{idx}.md"
+        note.write_text(good_text, encoding="utf-8")
+        res = _run_auditor(
+            "--note", str(note), "--mode", "page-grounded", "--manifest", str(manifest), "--strict", "--json"
+        )
+        assert res.returncode == 0, f"Expected pass for {good_text!r}, got {res.returncode}: {res.stdout}"
+        data = json.loads(res.stdout)
+        assert data["passed"] is True
+        assert data["violations"] == []
+        assert data["checked_pointers"] >= 1
+
+    for idx, bad_text in enumerate(
+        (
+            "# Reading Note\nAs shown on PDF p. 3.5 in the appendix.\n",
+            "# Reading Note\nAs shown on PDF p. 3abc in the appendix.\n",
+            "# Reading Note\n[Paper: PDF p. 3abc] in the appendix.\n",
+        )
+    ):
+        note = tmp_path / f"bad_{idx}.md"
+        note.write_text(bad_text, encoding="utf-8")
+        res = _run_auditor(
+            "--note", str(note), "--mode", "page-grounded", "--manifest", str(manifest), "--json"
+        )
+        assert res.returncode == 1, f"Expected failure for {bad_text!r}, got {res.returncode}: {res.stdout}"
+        data = json.loads(res.stdout)
+        assert data["passed"] is False
+        assert data["violations"]
+
+
+def test_audit_paper_card_page_grounded_requires_at_least_one_pointer(tmp_path: Path):
+    note = tmp_path / "no_pointers.md"
+    note.write_text("# Reading Note\nThis note cites no PDF pages at all.\n", encoding="utf-8")
+
+    res_no_manifest = _run_auditor("--note", str(note), "--mode", "page-grounded", "--json")
+    assert res_no_manifest.returncode == 1, res_no_manifest.stdout
+    data_no_manifest = json.loads(res_no_manifest.stdout)
+    assert data_no_manifest["passed"] is False
+    assert data_no_manifest["checked_pointers"] == 0
+    assert any("missing_page_pointers" in v for v in data_no_manifest["violations"])
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"max_pdf_pages": 10}), encoding="utf-8")
+    res_with_manifest = _run_auditor(
+        "--note", str(note), "--mode", "page-grounded", "--manifest", str(manifest), "--json"
+    )
+    assert res_with_manifest.returncode == 1, res_with_manifest.stdout
+    data_with_manifest = json.loads(res_with_manifest.stdout)
+    assert data_with_manifest["passed"] is False
+    assert data_with_manifest["checked_pointers"] == 0
+    assert any("missing_page_pointers" in v for v in data_with_manifest["violations"])
+
+
+def test_audit_paper_card_coverage_variants_eq_parens_plurals_and_subpanels(tmp_path: Path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "max_pdf_pages": 12,
+                "figures": ["Figure 1", "Figure 2"],
+                "tables": ["Table 1", "Table 2"],
+                "equations": ["Eq. 1", "Eq. 2"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    passing_notes = [
+        (
+            "# Reading Note\n"
+            "- [Paper: PDF p. 2] Figures 1 and 2 summarize the pipeline.\n"
+            "- [Paper: PDF p. 4] Tables 1 and 2 report accuracy.\n"
+            "- [Paper: PDF p. 5] Eq. (1) and Eq (2) define the objective.\n"
+        ),
+        (
+            "# Reading Note\n"
+            "- [Paper: PDF p. 2] Figs. 1, 2 illustrate scaling.\n"
+            "- [Paper: PDF p. 4] Tables 1, 2 show ablations.\n"
+            "- [Paper: PDF p. 5] Equation (1) and Eqs. (1) and (2) hold.\n"
+        ),
+        (
+            "# Reading Note\n"
+            "- [Paper: PDF p. 2] Figure 1a and Fig. 2b show sub-panels.\n"
+            "- [Paper: PDF p. 4] Table 1 and Table 2 are compared.\n"
+            "- [Paper: PDF p. 5] Eq. (1) and Equation (2) match.\n"
+        ),
+    ]
+    for idx, content in enumerate(passing_notes):
+        note = tmp_path / f"cov_pass_{idx}.md"
+        note.write_text(content, encoding="utf-8")
+        res = _run_auditor(
+            "--note", str(note), "--mode", "page-grounded", "--manifest", str(manifest), "--strict", "--json"
+        )
+        assert res.returncode == 0, f"Expected coverage pass for variant {idx}, got: {res.stdout}"
+        data = json.loads(res.stdout)
+        assert data["passed"] is True
+        assert data["missing_coverage"] == []
+
+    # Counterexample: Figure 10 / Figures 10 and 20 / Tables 10 and 20 / Eq. (10) MUST still fail Figure 1 / Table 1 / Eq. 1
+    manifest_one = tmp_path / "manifest_one.json"
+    manifest_one.write_text(
+        json.dumps(
+            {
+                "max_pdf_pages": 12,
+                "figures": ["Figure 1"],
+                "tables": ["Table 1"],
+                "equations": ["Eq. 1"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    note_fail = tmp_path / "cov_fail.md"
+    note_fail.write_text(
+        "# Reading Note\n"
+        "[Paper: PDF p. 6] Figures 10 and 20, Figure 10, Tables 10 and 20, and Eq. (10).\n",
+        encoding="utf-8",
+    )
+    res_fail = _run_auditor(
+        "--note", str(note_fail), "--mode", "page-grounded", "--manifest", str(manifest_one), "--json"
+    )
+    assert res_fail.returncode == 1
+    data_fail = json.loads(res_fail.stdout)
+    assert data_fail["passed"] is False
+    assert set(data_fail["missing_coverage"]) == {"Figure 1", "Table 1", "Eq. 1"}

@@ -561,3 +561,259 @@ def test_consistency_sweep_precision_rounding_terms_units_and_exclusions(tmp_pat
     res_round_strict = _run("consistency-sweep", "--files", str(doc_round), "--strict", "--json")
     assert res_round_strict.returncode == 1
     assert json.loads(res_round_strict.stdout)["passed"] is False
+
+
+# ---------------------------------------------------------------------------
+# V11 Regression & Non-Blocking Note Tests
+# ---------------------------------------------------------------------------
+
+
+def test_v11_01_fig_lint_dpi_word_boundary_and_bracketed_rcparams(tmp_path: Path):
+    # Normal Python variables ending in `res` (scores, n_features, figures) MUST NOT trigger low_raster_dpi
+    py_ok = tmp_path / "scores_plot.py"
+    py_ok.write_text(
+        """
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+mpl.rcParams["svg.fonttype"] = "none"
+mpl.rcParams["pdf.fonttype"] = 42
+scores = 10
+n_features = 64
+figures = 3
+fig, ax = plt.subplots()
+ax.plot([1, 2], [scores, n_features])
+fig.savefig("out.pdf", dpi=600)
+""",
+        encoding="utf-8",
+    )
+    res_ok = _run("fig-lint", "--py-files", str(py_ok), "--strict", "--json")
+    assert res_ok.returncode == 0
+    d_ok = json.loads(res_ok.stdout)
+    assert d_ok["passed"] is True
+    assert d_ok["violations"] == []
+
+    # Bracketed rcParams font.size and savefig.dpi (double and single quotes) MUST be caught
+    for quote in ('"', "'"):
+        py_rc_bad = tmp_path / f"rc_bad_{'dq' if quote == '\"' else 'sq'}.py"
+        py_rc_bad.write_text(
+            f"""
+import matplotlib.pyplot as plt
+plt.rcParams[{quote}font.size{quote}] = 3.5
+plt.rcParams[{quote}savefig.dpi{quote}] = 100
+fig, ax = plt.subplots()
+ax.plot([1, 2], [3, 4])
+fig.savefig("out.png")
+""",
+            encoding="utf-8",
+        )
+        res_rc = _run("fig-lint", "--py-files", str(py_rc_bad), "--json")
+        assert res_rc.returncode == 1
+        rules = {v["rule"] for v in json.loads(res_rc.stdout)["violations"]}
+        assert {"font_size_below_floor", "low_raster_dpi"} <= rules
+
+
+def test_v11_02_consistency_markdown_percent_acronyms_and_math_p(tmp_path: Path):
+    # Markdown `%` must NOT be treated as a TeX comment
+    md_bad = tmp_path / "draft.md"
+    md_bad.write_text(
+        "We achieve 82.6% accuracy vs 82.60% (this study vs this work).\n",
+        encoding="utf-8",
+    )
+    res_bad = _run("consistency-sweep", "--files", str(md_bad), "--json")
+    assert res_bad.returncode == 1
+    rules = {v["rule"] for v in json.loads(res_bad.stdout)["violations"]}
+    assert {"NUMERIC_PRECISION_VARIANT", "TERM_VARIANTS_PRESENT"} <= rules
+
+    # Standard first-time acronym `standard deviation (SD)` and `$p$ < 0.05` MUST pass
+    tex_ok = tmp_path / "manuscript.tex"
+    tex_ok.write_text(
+        r"""
+We report the mean and standard deviation (SD) across seeds ($p$ < 0.05).
+The resulting SD is 0.120 in Table 1.
+""",
+        encoding="utf-8",
+    )
+    res_ok = _run("consistency-sweep", "--files", str(tex_ok), "--strict", "--json")
+    assert res_ok.returncode == 0
+    assert json.loads(res_ok.stdout)["passed"] is True
+
+    # Using `SD` before defining `standard deviation (SD)` must still fail
+    tex_order_bad = tmp_path / "order_bad.tex"
+    tex_order_bad.write_text(
+        "First SD = 0.12, then later standard deviation (SD) is defined.\n",
+        encoding="utf-8",
+    )
+    res_order_bad = _run("consistency-sweep", "--files", str(tex_order_bad), "--json")
+    assert res_order_bad.returncode == 1
+    assert any(v["rule"] == "TERM_VARIANTS_PRESENT" for v in json.loads(res_order_bad.stdout)["violations"])
+
+
+def test_v11_04_pdf_nested_dict_image_parens_and_svg_fixes(tmp_path: Path):
+    # 1. PDF with nested /Resources << /Font << ... >> >> after /Filter /FlateDecode + <5pt text
+    small_stream = zlib.compress(b"BT /F1 4.0 Tf 1 0 0 1 10 20 Tm (Tiny) Tj ET\n")
+    nested_pdf = tmp_path / "nested_dict.pdf"
+    nested_pdf.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n"
+        b"4 0 obj\n<< /Length "
+        + str(len(small_stream)).encode("ascii")
+        + b" /Filter /FlateDecode /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >> >>\nstream\n"
+        + small_stream
+        + b"\nendstream\nendobj\n%%EOF\n"
+    )
+    res_nested = _run("pdf-text-check", "--pdf-files", str(nested_pdf), "--json")
+    assert res_nested.returncode == 1
+    assert json.loads(res_nested.stdout)["violations"][0]["rule"] == "pdf_font_too_small"
+
+    # 2. PDF with /Subtype /Image stream (skipped cleanly) + nested parens in text string
+    ok_stream = zlib.compress(b"BT /F1 6 Tf 1 0 0 1 10 20 Tm (score (1.0 Tf) ok) Tj ET\n")
+    img_pdf = tmp_path / "with_image.pdf"
+    img_pdf.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Subtype /Image /Width 2 /Height 2 /Length 4 /Filter /DCTDecode >>\nstream\n\xff\xd8\xff\xd9\nendstream\nendobj\n"
+        b"2 0 obj\n<< /Length "
+        + str(len(ok_stream)).encode("ascii")
+        + b" /Filter /FlateDecode >>\nstream\n"
+        + ok_stream
+        + b"\nendstream\nendobj\n%%EOF\n"
+    )
+    res_img = _run("pdf-text-check", "--pdf-files", str(img_pdf), "--strict", "--json")
+    assert res_img.returncode == 0
+    assert json.loads(res_img.stdout)["passed"] is True
+
+    # 3. Corrupt FlateDecode stream surfaces warning cleanly (and fails --strict)
+    corrupt_pdf = tmp_path / "corrupt_flate.pdf"
+    corrupt_pdf.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj\n<< /Length 8 /Filter /FlateDecode >>\nstream\nNOTZLIB!\nendstream\nendobj\n%%EOF\n"
+    )
+    res_corrupt_pdf = _run("pdf-text-check", "--pdf-files", str(corrupt_pdf), "--json")
+    assert res_corrupt_pdf.returncode == 0
+    assert any(w["rule"] == "pdf_stream_warning" for w in json.loads(res_corrupt_pdf.stdout)["warnings"])
+    assert _run("pdf-text-check", "--pdf-files", str(corrupt_pdf), "--strict").returncode == 1
+
+    # 4. Corrupt/malformed SVG XML -> exit 2
+    bad_xml_svg = tmp_path / "corrupt.svg"
+    bad_xml_svg.write_text("<svg><text>unclosed</svg>", encoding="utf-8")
+    res_bad_xml = _run("svg-layout-check", "--svg-files", str(bad_xml_svg), "--json")
+    assert res_bad_xml.returncode == 2
+    assert json.loads(res_bad_xml.stdout)["passed"] is False
+
+    # 5. <text x="9999" y="9999"><tspan font-size="6pt">Hi</tspan></text> -> off-canvas
+    #    plus omitted x/y with translate(9999, 0) -> off-canvas, and `scale (0.2)` -> too small
+    svg_edge = tmp_path / "edge.svg"
+    svg_edge.write_text(
+        """<svg xmlns="http://www.w3.org/2000/svg" width="89mm" viewBox="0 0 100 100">
+          <text x="9999" y="9999"><tspan font-size="6pt">InheritedAnchor</tspan></text>
+          <text transform="translate(9999, 0)" font-size="6pt">DefaultOrigin</text>
+          <text x="10" y="10" font-size="6pt" transform="scale (0.2)">SpacedScale</text>
+        </svg>""",
+        encoding="utf-8",
+    )
+    res_edge = _run("svg-layout-check", "--svg-files", str(svg_edge), "--json")
+    assert res_edge.returncode == 1
+    edge_v = json.loads(res_edge.stdout)["violations"]
+    off_canvas_texts = {v["text"] for v in edge_v if v["rule"] == "svg_text_off_canvas"}
+    assert "InheritedAnchor" in off_canvas_texts
+    assert "DefaultOrigin" in off_canvas_texts
+    assert any(v["rule"] == "svg_font_too_small" and v["text"] == "SpacedScale" for v in edge_v)
+
+    # 6. Late <!DOCTYPE after >4 KB comment padding -> caught
+    late_dtd = tmp_path / "late_dtd.svg"
+    late_dtd.write_text(
+        "<!-- " + ("x" * 5000) + " -->\n"
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://example.org/svg11.dtd">'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="89mm" viewBox="0 0 89 60"></svg>',
+        encoding="utf-8",
+    )
+    res_late_dtd = _run("svg-layout-check", "--svg-files", str(late_dtd), "--json")
+    assert res_late_dtd.returncode == 1
+    assert json.loads(res_late_dtd.stdout)["violations"][0]["rule"] == "svg_dtd_or_entity"
+
+
+def test_v11_05_bib_doi_crossref_status_error_accents_and_empty_prefix(tmp_path: Path):
+    fixture = tmp_path / "cr_fixture.json"
+    fixture.write_text(
+        json.dumps(
+            {
+                "10.1000/ok": {
+                    "status": "ok",
+                    "message": {
+                        "title": ["Dotless I Test"],
+                        "author": [{"family": "García", "given": "Ana"}],
+                        "issued": {"date-parts": [[2024]]},
+                    },
+                },
+                "10.1000/err": {"error": "timeout"},
+                "10.1000/zero": {"status": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # CrossRef "status": "ok" + LaTeX \i accent (`Garc\'{\i}a`) -> PASS
+    bib_ok = tmp_path / "garcia.bib"
+    bib_ok.write_text(
+        r"""
+        @article{garcia2024,
+          author = {Garc\'{\i}a, Ana},
+          title = {Dotless I Test},
+          year = {2024},
+          doi = {10.1000/ok}
+        }
+        """,
+        encoding="utf-8",
+    )
+    res_ok = _run(
+        "bib-check",
+        "--bib",
+        str(bib_ok),
+        "--verify-doi",
+        "--offline-fixture",
+        str(fixture),
+        "--json",
+    )
+    assert res_ok.returncode == 0
+    assert json.loads(res_ok.stdout)["passed"] is True
+
+    # {"error": "timeout"} and {"status": 0} MUST exit 2 (never silently match)
+    for bad_doi in ("10.1000/err", "10.1000/zero"):
+        bib_err = tmp_path / f"err_{bad_doi.split('/')[-1]}.bib"
+        bib_err.write_text(
+            f"@article{{k1, author={{A}}, title={{T}}, year={{2024}}, doi={{{bad_doi}}}}}\n",
+            encoding="utf-8",
+        )
+        res_err = _run(
+            "bib-check",
+            "--bib",
+            str(bib_err),
+            "--verify-doi",
+            "--offline-fixture",
+            str(fixture),
+            "--json",
+        )
+        assert res_err.returncode == 2
+        assert json.loads(res_err.stdout)["passed"] is False
+
+    # Empty DOI prefix `doi = {https://doi.org/}` -> format violation (exit 1), NOT skipped
+    bib_empty_prefix = tmp_path / "empty_prefix.bib"
+    bib_empty_prefix.write_text(
+        "@article{empty1, author={Doe, J.}, title={T}, year={2024}, doi={https://doi.org/}}\n",
+        encoding="utf-8",
+    )
+    res_empty = _run(
+        "bib-check",
+        "--bib",
+        str(bib_empty_prefix),
+        "--verify-doi",
+        "--offline-fixture",
+        str(fixture),
+        "--json",
+    )
+    assert res_empty.returncode == 1
+    d_empty = json.loads(res_empty.stdout)
+    assert d_empty["skipped_no_doi"] == []
+    assert any(v["rule"] == "doi_invalid_format" for v in d_empty["violations"])

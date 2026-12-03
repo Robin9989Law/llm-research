@@ -43,7 +43,7 @@ _PT_PER_UNIT: dict[str, float | None] = {
 }
 _SVG_NUM_RE_SRC = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?"
 _SVG_LENGTH_RE = re.compile(rf"^\s*({_SVG_NUM_RE_SRC})\s*(pt|px|mm|cm|in)?\s*$")
-_SVG_TRANSFORM_RE = re.compile(r"(translate|scale|rotate|matrix)\(([^)]*)\)")
+_SVG_TRANSFORM_RE = re.compile(r"(translate|scale|rotate|matrix)\s*\(([^)]*)\)")
 _SVG_FORBIDDEN = {
     "script": "violation",
     "foreignObject": "violation",
@@ -153,11 +153,10 @@ def _audit_single_svg(
     fstr = str(svg_path)
 
     if not data.strip():
-        violations.append({"file": fstr, "rule": "invalid_svg_xml", "detail": "SVG file is empty"})
-        return violations, warnings, {"file": fstr, "auditable": False}
+        raise ExtInputError(f"Empty SVG XML in {svg_path}")
 
-    head = data[:4096].lower()
-    if b"<!doctype" in head or b"<!entity" in data.lower():
+    lower_data = data.lower()
+    if b"<!doctype" in lower_data or b"<!entity" in lower_data:
         violations.append(
             {
                 "file": fstr,
@@ -170,10 +169,7 @@ def _audit_single_svg(
     try:
         root = ET.fromstring(data)
     except ET.ParseError as exc:
-        violations.append(
-            {"file": fstr, "rule": "invalid_svg_xml", "detail": f"Malformed SVG XML: {exc}"}
-        )
-        return violations, warnings, {"file": fstr, "auditable": False}
+        raise ExtInputError(f"Malformed SVG XML in {svg_path}: {exc}") from exc
 
     if _svg_local(root.tag) != "svg":
         violations.append(
@@ -222,6 +218,7 @@ def _audit_single_svg(
         font_size: float | None,
         *,
         anchor: bool,
+        anchor_xy: tuple[float, float] | None = None,
     ) -> None:
         nonlocal text_count
         text_count += 1
@@ -260,23 +257,27 @@ def _audit_single_svg(
                 )
 
         if anchor and len(view_box) == 4:
-            x_val = _svg_first_number(element.get("x"))
-            y_val = _svg_first_number(element.get("y"))
-            if x_val is not None and y_val is not None:
-                px = matrix[0] * x_val + matrix[2] * y_val + matrix[4]
-                py = matrix[1] * x_val + matrix[3] * y_val + matrix[5]
-                vx, vy, vw, vh = view_box
-                if not (vx - 1e-6 <= px <= vx + vw + 1e-6 and vy - 1e-6 <= py <= vy + vh + 1e-6):
-                    violations.append(
-                        {
-                            "file": fstr,
-                            "rule": "svg_text_off_canvas",
-                            "text": snippet,
-                            "x": round(px, 3),
-                            "y": round(py, 3),
-                            "viewBox": view_box,
-                        }
-                    )
+            if anchor_xy is not None:
+                x_val, y_val = anchor_xy
+            else:
+                x_raw = _svg_first_number(element.get("x"))
+                y_raw = _svg_first_number(element.get("y"))
+                x_val = x_raw if x_raw is not None else 0.0
+                y_val = y_raw if y_raw is not None else 0.0
+            px = matrix[0] * x_val + matrix[2] * y_val + matrix[4]
+            py = matrix[1] * x_val + matrix[3] * y_val + matrix[5]
+            vx, vy, vw, vh = view_box
+            if not (vx - 1e-6 <= px <= vx + vw + 1e-6 and vy - 1e-6 <= py <= vy + vh + 1e-6):
+                violations.append(
+                    {
+                        "file": fstr,
+                        "rule": "svg_text_off_canvas",
+                        "text": snippet,
+                        "x": round(px, 3),
+                        "y": round(py, 3),
+                        "viewBox": view_box,
+                    }
+                )
 
     def declared_size(element: ET.Element, inherited: float | None) -> float | None:
         length = _svg_parse_length(_svg_style_value(element, "font-size"))
@@ -285,7 +286,14 @@ def _audit_single_svg(
         unit_pt = _PT_PER_UNIT.get(length[1])
         return length[0] * (unit_pt / unit_scale if unit_pt else 1.0)
 
-    def walk(element: ET.Element, matrix: _Matrix, font_size: float | None, parent_tag: str) -> None:
+    def walk(
+        element: ET.Element,
+        matrix: _Matrix,
+        font_size: float | None,
+        parent_tag: str,
+        inherited_xy: tuple[float, float] = (0.0, 0.0),
+        parent_anchor_checked: bool = False,
+    ) -> None:
         tag = _svg_local(element.tag)
         if tag in _SVG_FORBIDDEN:
             kind = _SVG_FORBIDDEN[tag]
@@ -314,7 +322,15 @@ def _audit_single_svg(
 
         next_matrix = _svg_multiply(matrix, _svg_transform_matrix(element))
         own_size = declared_size(element, font_size)
+        cur_x = _svg_first_number(element.get("x"))
+        cur_y = _svg_first_number(element.get("y"))
+        eff_xy = (
+            cur_x if cur_x is not None else inherited_xy[0],
+            cur_y if cur_y is not None else inherited_xy[1],
+        )
+        has_own_xy = cur_x is not None or cur_y is not None
         label = "".join(element.itertext()).strip()
+        child_anchor_checked = False
         if tag == "text":
             if not label:
                 warnings.append(
@@ -326,15 +342,24 @@ def _audit_single_svg(
                     for child in element.iter()
                 )
                 if own_size is not None or not sized_children:
-                    check_text(element, label, next_matrix, own_size, anchor=True)
+                    check_text(element, label, next_matrix, own_size, anchor=True, anchor_xy=eff_xy)
+                    child_anchor_checked = True
         elif tag == "tspan" and label:
             if parent_tag != "text":
-                check_text(element, label, next_matrix, own_size, anchor=True)
+                check_text(element, label, next_matrix, own_size, anchor=True, anchor_xy=eff_xy)
             elif _svg_style_value(element, "font-size"):
-                check_text(element, label, next_matrix, own_size, anchor=False)
+                should_anchor = (not parent_anchor_checked) or has_own_xy
+                check_text(
+                    element,
+                    label,
+                    next_matrix,
+                    own_size,
+                    anchor=should_anchor,
+                    anchor_xy=eff_xy,
+                )
 
         for child in element:
-            walk(child, next_matrix, own_size, tag)
+            walk(child, next_matrix, own_size, tag, eff_xy, child_anchor_checked)
 
     walk(root, _IDENTITY, None, "")
     if text_count == 0:
@@ -405,6 +430,7 @@ _PDF_STREAM_START_RE = re.compile(rb"stream\r?\n")
 _PDF_TOKEN_RE = re.compile(
     rb"%[^\r\n]*"
     rb"|\((?:\\.|[^\\()])*\)"
+    rb"|\("
     rb"|<<|>>|<[0-9A-Fa-f\s]*>"
     rb"|[\[\]]"
     rb"|/[^\s/<>\[\]()%]*"
@@ -414,6 +440,64 @@ _PDF_TOKEN_RE = re.compile(
 )
 _PDF_NUMBER_RE = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?$")
 _PDF_SHOW_OPS = {b"Tj", b"TJ", b"'", b'"'}
+_PDF_IMAGE_SUBTYPE_RE = re.compile(rb"/Subtype\s*/Image\b")
+
+
+def _scan_pdf_literal_string(buf: bytes, start: int) -> int:
+    """Scan a PDF literal string starting at '(' while balancing nested parentheses."""
+    i = start + 1
+    n = len(buf)
+    depth = 1
+    while i < n and depth > 0:
+        b = buf[i]
+        if b == 92:  # '\\'
+            i += 2
+            continue
+        if b == 40:  # '('
+            depth += 1
+        elif b == 41:  # ')'
+            depth -= 1
+        i += 1
+    return i
+
+
+def _iter_pdf_tokens(buf: bytes) -> list[tuple[int, int, bytes]]:
+    tokens: list[tuple[int, int, bytes]] = []
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        match = _PDF_TOKEN_RE.search(buf, pos)
+        if not match:
+            break
+        tok = match.group(0)
+        if tok == b"(":
+            end_pos = _scan_pdf_literal_string(buf, match.start())
+            tokens.append((match.start(), end_pos, buf[match.start() : end_pos]))
+            pos = end_pos
+        else:
+            tokens.append((match.start(), match.end(), tok))
+            pos = match.end()
+    return tokens
+
+
+def _extract_stream_dictionary(header: bytes) -> bytes:
+    """Return the outermost << ... >> stream dictionary immediately preceding 'stream'."""
+    stack: list[int] = []
+    last_dict: tuple[int, int] | None = None
+    for start, end, tok in _iter_pdf_tokens(header):
+        if tok.startswith(b"%"):
+            continue
+        if tok == b"<<":
+            stack.append(start)
+        elif tok == b">>" and stack:
+            open_start = stack.pop()
+            if not stack:
+                last_dict = (open_start, end)
+    if last_dict is not None:
+        return header[last_dict[0] : last_dict[1]]
+    if stack:
+        return header[stack[0] :]
+    return header
 
 
 def _pdf_multiply(first: _Matrix, second: _Matrix) -> _Matrix:
@@ -448,9 +532,11 @@ def _decoded_pdf_streams(data: bytes) -> tuple[list[bytes], list[str]]:
             decode_warnings.append(f"stream {stream_number} missing endstream marker")
             break
         payload = data[match.end() : end]
-        header = data[max(0, match.start() - 2048) : match.start()]
-        dict_start = header.rfind(b"<<")
-        dictionary = header[dict_start:] if dict_start >= 0 else header
+        header_start = max(cursor, match.start() - 65536)
+        dictionary = _extract_stream_dictionary(data[header_start : match.start()])
+        if _PDF_IMAGE_SUBTYPE_RE.search(dictionary):
+            cursor = end + len(b"endstream")
+            continue
         if b"/FlateDecode" in dictionary:
             try:
                 payload = zlib.decompress(payload)
@@ -479,8 +565,7 @@ def _scan_pdf_text_runs(stream: bytes, stream_index: int) -> list[dict[str, Any]
     word_spacing = 0.0
     last: tuple[str, float, float, float] | None = None
 
-    for match in _PDF_TOKEN_RE.finditer(stream):
-        token = match.group(0)
+    for _, _, token in _iter_pdf_tokens(stream):
         if token.startswith(b"%"):
             continue
         if token.startswith(b"("):
@@ -659,12 +744,35 @@ _BAD_CMAP_PATTERNS = (
     r"(?:get_cmap|colormaps)\s*[\(\[]\s*['\"](?:jet|rainbow|hsv|gist_rainbow)['\"]",
 )
 _DPI_PATTERNS = (
-    r"(?:dpi|res)\s*[:=]\s*(\d+)",
-    r"['\"](?:savefig\.dpi|figure\.dpi)['\"]\s*:\s*(\d+)",
+    r"\bdpi\b\s*[:=]\s*(\d+(?:\.\d+)?)",
+    r"['\"](?:savefig\.dpi|figure\.dpi|dpi)['\"]\s*[:=\]]\s*=?\s*(\d+(?:\.\d+)?)",
 )
 _FONT_SIZE_PATTERNS = (
-    r"(?:font\.size|fontsize|labelsize|titlesize|legend\.fontsize)\s*['\"]?\s*[:=]\s*(\d+(?:\.\d+)?)",
+    r"\b(?:fontsize|labelsize|titlesize)\b\s*[:=]\s*(\d+(?:\.\d+)?)",
+    r"['\"](?:font\.size|fontsize|labelsize|titlesize|legend\.fontsize|axes\.labelsize|axes\.titlesize|xtick\.labelsize|ytick\.labelsize|figure\.titlesize|figure\.labelsize)['\"]\s*[:=\]]\s*=?\s*(\d+(?:\.\d+)?)",
 )
+_FONT_SIZE_KW_ARGS = frozenset({"fontsize", "labelsize", "titlesize"})
+_FONT_SIZE_RC_KEYS = frozenset(
+    {
+        "font.size",
+        "fontsize",
+        "labelsize",
+        "titlesize",
+        "legend.fontsize",
+        "axes.labelsize",
+        "axes.titlesize",
+        "xtick.labelsize",
+        "ytick.labelsize",
+        "figure.titlesize",
+        "figure.labelsize",
+    }
+)
+
+
+def _numeric_constant(node: ast.AST) -> float | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    return None
 
 
 def _regex_hits(patterns: tuple[str, ...], source: str, flags: int = re.IGNORECASE) -> list[str]:
@@ -720,26 +828,78 @@ def _lint_python_figure(py_path: Path) -> tuple[list[dict[str, Any]], list[dict[
             }
         )
 
-    # 2. Hardcoded low raster DPI < 300 (FAIL)
+    # 2. Hardcoded low raster DPI < 300 (FAIL) and 4. Explicit font size < 5 pt (FAIL)
     low_dpis: list[int] = []
     for pat in _DPI_PATTERNS:
         for raw_val in re.findall(pat, source, re.IGNORECASE):
-            dpi_val = int(raw_val)
-            if dpi_val < 300 and dpi_val not in low_dpis:
-                low_dpis.append(dpi_val)
+            dpi_val = float(raw_val)
+            if dpi_val < 300:
+                ival = int(dpi_val)
+                if ival not in low_dpis:
+                    low_dpis.append(ival)
+
+    font_sizes: list[float] = []
+    for pat in _FONT_SIZE_PATTERNS:
+        font_sizes.extend(float(v) for v in re.findall(pat, source, re.IGNORECASE))
+
+    def _record_rc_pair(rc_key_raw: str, val_node: ast.AST, *, allow_bare_dpi: bool) -> None:
+        rc_key = rc_key_raw.strip().lower()
+        num_val = _numeric_constant(val_node)
+        if num_val is None:
+            return
+        if rc_key in {"savefig.dpi", "figure.dpi"} or (allow_bare_dpi and rc_key == "dpi"):
+            if num_val < 300:
+                ival = int(num_val)
+                if ival not in low_dpis:
+                    low_dpis.append(ival)
+        if rc_key in _FONT_SIZE_RC_KEYS:
+            font_sizes.append(num_val)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
+            is_rc_call = (isinstance(node.func, ast.Attribute) and node.func.attr == "rc") or (
+                isinstance(node.func, ast.Name) and node.func.id == "rc"
+            )
+            rc_group = (
+                node.args[0].value.strip().lower()
+                if is_rc_call
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                else ""
+            )
             for kw in node.keywords:
-                if (
-                    kw.arg == "dpi"
-                    and isinstance(kw.value, ast.Constant)
-                    and isinstance(kw.value.value, (int, float))
-                    and not isinstance(kw.value.value, bool)
-                    and kw.value.value < 300
-                ):
-                    ival = int(kw.value.value)
+                num_val = _numeric_constant(kw.value)
+                if num_val is None:
+                    continue
+                if kw.arg == "dpi" and num_val < 300:
+                    ival = int(num_val)
                     if ival not in low_dpis:
                         low_dpis.append(ival)
+                elif kw.arg in _FONT_SIZE_KW_ARGS or (rc_group == "font" and kw.arg == "size"):
+                    font_sizes.append(num_val)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.slice, ast.Constant)
+                    and isinstance(target.slice.value, str)
+                ):
+                    allow_bare = "rc" in ast.dump(target.value, include_attributes=False).lower()
+                    _record_rc_pair(target.slice.value, node.value, allow_bare_dpi=allow_bare)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            if (
+                isinstance(node.target, ast.Subscript)
+                and isinstance(node.target.slice, ast.Constant)
+                and isinstance(node.target.slice.value, str)
+            ):
+                allow_bare = "rc" in ast.dump(node.target.value, include_attributes=False).lower()
+                _record_rc_pair(node.target.slice.value, node.value, allow_bare_dpi=allow_bare)
+        elif isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                    _record_rc_pair(k.value, v, allow_bare_dpi=False)
+
     if low_dpis:
         violations.append(
             {
@@ -782,10 +942,6 @@ def _lint_python_figure(py_path: Path) -> tuple[list[dict[str, Any]], list[dict[
             }
         )
 
-    # 4. Explicit font size < 5 pt (FAIL)
-    font_sizes: list[float] = []
-    for pat in _FONT_SIZE_PATTERNS:
-        font_sizes.extend(float(v) for v in re.findall(pat, source, re.IGNORECASE))
     below_floor = sorted({s for s in font_sizes if s < 5.0})
     if below_floor:
         violations.append(

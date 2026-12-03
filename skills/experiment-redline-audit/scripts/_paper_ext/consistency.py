@@ -50,10 +50,10 @@ _PRECISION_EXCLUSION_PATTERNS = (
     # Version / model identifiers like v0.11, v1.2.3, Qwen2.5, Llama-3.1-8B
     re.compile(r"\bv\d+(?:\.\d+)+\b", re.IGNORECASE),
     re.compile(r"\b[A-Za-z]+[-_.]?\d+(?:\.\d+)+[A-Za-z0-9._-]*\b"),
-    # Statistical thresholds: p < 0.05, alpha = 0.050, q <= 0.01
+    # Statistical thresholds: p < 0.05, $p$ < 0.05, alpha = 0.050, q <= 0.01
     re.compile(
-        r"(?i)(?<![A-Za-z])(?:p(?:-value)?|q(?:-value)?|alpha|fdr)\s*"
-        r"(?:<=|>=|<|>|=|\\le|\\ge|\\leq|\\geq|\\approx|\\sim)\s*\$?\s*[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+        r"(?i)(?<![A-Za-z])\$?\s*(?:p(?:\$?-value)?|q(?:\$?-value)?|\\?alpha|fdr)\s*\$?\s*"
+        r"(?:<=|>=|<|>|=|\\leq|\\geq|\\le|\\ge|\\approx|\\sim)\s*\$?\s*[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
     ),
     # Scientific notation literals like 1.0e-4
     re.compile(r"(?<![A-Za-z0-9_.])[+-]?\d+(?:\.\d+)?[eE][+-]?\d+(?![A-Za-z0-9_.])"),
@@ -82,8 +82,11 @@ class _Occurrence:
         return f"{self.path}:{self.line}: {self.value}"
 
 
-def _visible_lines(text: str) -> Iterable[tuple[int, str]]:
-    """Yield (1-based line_number, line) stripping Markdown code fences and unescaped TeX % comments."""
+_SD_DEF_RE = re.compile(r"(?<![\w-])standard\s+deviation\s*\(\s*SD\s*\)(?![\w-])", re.IGNORECASE)
+
+
+def _visible_lines(text: str, *, strip_tex_comments: bool = True) -> Iterable[tuple[int, str]]:
+    """Yield (1-based line_number, line) stripping Markdown code fences and optional TeX % comments."""
     in_fence = False
     fence_marker = ""
     for line_no, raw_line in enumerate(text.splitlines(), 1):
@@ -97,8 +100,8 @@ def _visible_lines(text: str) -> Iterable[tuple[int, str]]:
                 in_fence = False
                 fence_marker = ""
             continue
-        no_comment = re.sub(r"(?<!\\)((?:\\\\)*)%.*$", r"\1", raw_line)
-        yield line_no, no_comment
+        out_line = re.sub(r"(?<!\\)((?:\\\\)*)%.*$", r"\1", raw_line) if strip_tex_comments else raw_line
+        yield line_no, out_line
 
 
 def _mask_precision_exclusions(line: str) -> str:
@@ -120,6 +123,35 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str]:
     return re.compile(prefix + escaped + suffix, re.IGNORECASE)
 
 
+def _has_valid_sd_acronym_intro(sources: dict[Path, str]) -> bool:
+    """Return True when 'SD' only appears alongside/after 'standard deviation (SD)'."""
+    sd_def_spans: list[tuple[int, int, int, int]] = []
+    phrase_spans: list[tuple[int, int, int, int]] = []
+    sd_starts: list[tuple[int, int, int]] = []
+    phrase_pat = _phrase_pattern("standard deviation")
+    sd_pat = _phrase_pattern("SD")
+
+    for file_idx, (path, text) in enumerate(sources.items()):
+        is_tex = path.suffix.lower() == ".tex"
+        for line_no, line in _visible_lines(text, strip_tex_comments=is_tex):
+            for m in _SD_DEF_RE.finditer(line):
+                sd_def_spans.append((file_idx, line_no, m.start(), m.end()))
+            for m in phrase_pat.finditer(line):
+                phrase_spans.append((file_idx, line_no, m.start(), m.end()))
+            for m in sd_pat.finditer(line):
+                sd_starts.append((file_idx, line_no, m.start()))
+
+    if not sd_def_spans or not phrase_spans or not sd_starts:
+        return False
+    first_def = (sd_def_spans[0][0], sd_def_spans[0][1], sd_def_spans[0][2])
+    if any(pos < first_def for pos in sd_starts):
+        return False
+    for fi, li, ps, pe in phrase_spans:
+        if not any(fi == df and li == dl and ds <= ps and pe <= de for df, dl, ds, de in sd_def_spans):
+            return False
+    return True
+
+
 def _check_term_groups(sources: dict[Path, str]) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     for group_name, variants in DEFAULT_TERM_GROUPS.items():
@@ -128,11 +160,22 @@ def _check_term_groups(sources: dict[Path, str]) -> list[dict[str, Any]]:
             pat = _phrase_pattern(variant)
             occs: list[_Occurrence] = []
             for path, text in sources.items():
-                for line_no, line in _visible_lines(text):
+                is_tex = path.suffix.lower() == ".tex"
+                for line_no, line in _visible_lines(text, strip_tex_comments=is_tex):
                     for m in pat.finditer(line):
                         occs.append(_Occurrence(path, line_no, m.group(0)))
             if occs:
                 present.append((variant, occs))
+        if group_name == "standard-deviation":
+            present_names = {v for v, _ in present}
+            if {"standard deviation", "SD"} <= present_names and _has_valid_sd_acronym_intro(sources):
+                merged_occs = [
+                    occ for v, items in present if v in {"standard deviation", "SD"} for occ in items
+                ]
+                present = [
+                    ("standard deviation / SD", merged_occs),
+                    *[(v, items) for v, items in present if v not in {"standard deviation", "SD"}],
+                ]
         if len(present) < 2:
             continue
         counts = ", ".join(f"{v}={len(items)}" for v, items in present)
@@ -158,7 +201,7 @@ def _check_numeric_precision_and_rounding(
     distinct_tokens: dict[tuple[Decimal, int], list[_Occurrence]] = {}
 
     for path, text in sources.items():
-        for line_no, line in _visible_lines(text):
+        for line_no, line in _visible_lines(text, strip_tex_comments=(path.suffix.lower() == ".tex")):
             masked = _mask_precision_exclusions(line)
             for m in _DECIMAL_TOKEN_RE.finditer(masked):
                 token = m.group(1)
@@ -240,7 +283,7 @@ def _check_equivalent_units(sources: dict[Path, str]) -> list[dict[str, Any]]:
     # buckets[category][canonical_scalar][unit] -> list[_Occurrence]
     buckets: dict[str, dict[Decimal, dict[str, list[_Occurrence]]]] = {}
     for path, text in sources.items():
-        for line_no, line in _visible_lines(text):
+        for line_no, line in _visible_lines(text, strip_tex_comments=(path.suffix.lower() == ".tex")):
             for m in _UNIT_PATTERN.finditer(line):
                 if _DECADE_RE.match(m.group(0).strip()):
                     continue

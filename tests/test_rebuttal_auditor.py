@@ -386,6 +386,199 @@ def test_redline_equivalence_and_mismatch(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
+# 6b. V11-03 regressions: nested \include, \\\ macros, [opt] args, unclosed {
+# ---------------------------------------------------------------------------
+
+
+def test_nested_include_resolves_from_main_doc_root_with_parent_fallback(tmp_path: Path):
+    sections_dir = tmp_path / "sections"
+    sections_dir.mkdir()
+    (sections_dir / "ablation.tex").write_text(
+        "Ablation shows a 3.2 point gain.\n",
+        encoding="utf-8",
+    )
+    (sections_dir / "local_helper.tex").write_text(
+        "Local helper note from sections dir.\n",
+        encoding="utf-8",
+    )
+    (sections_dir / "intro.tex").write_text(
+        "Intro text.\n\\include{sections/ablation}\n\\input{local_helper}\n",
+        encoding="utf-8",
+    )
+    main = tmp_path / "main.tex"
+    main.write_text(
+        "\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    resp = tmp_path / "resp.tex"
+    resp.write_text(
+        r"""
+        \begin{document}
+        \ReviewerComment{Include ablation and helper details.}
+        \AuthorResponse{Added both subsections.}
+        \RevisedExcerpt{Ablation shows a 3.2 point gain.}
+        \revtext{Local helper note from sections dir.}
+        \end{document}
+        """,
+        encoding="utf-8",
+    )
+    res = _run("--manuscript", str(main), "--response", str(resp), "--expected-comments", "1", "--json")
+    assert res.returncode == 0, res.stdout + res.stderr
+    payload = json.loads(res.stdout)
+    assert payload["passed"] is True
+    assert payload["summary"]["n_excerpts"] == 2
+
+
+def test_macros_immediately_after_latex_linebreak_are_not_escaped(tmp_path: Path):
+    manuscript = tmp_path / "main.tex"
+    manuscript.write_text(
+        "\\begin{document}\nFirst line\\\\\nSecond line stays clean.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+
+    # \\\RevisedExcerpt{FABRICATED} after \\ must be caught (exit 1),
+    # and \\\ReviewerComment / \\\AuthorResponse after \\ must still be counted.
+    resp_fab = tmp_path / "resp_fab.tex"
+    resp_fab.write_text(
+        "\\begin{document}\n"
+        "Header\\\\\\ReviewerComment{Check line breaks.}\n"
+        "Break\\\\\\AuthorResponse{Verified.}\n"
+        "Break\\\\\\RevisedExcerpt{FABRICATED}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    res_fab = _run(
+        "--manuscript", str(manuscript),
+        "--response", str(resp_fab),
+        "--expected-comments", "1",
+        "--json",
+    )
+    assert res_fab.returncode == 1
+    fab_payload = json.loads(res_fab.stdout)
+    assert fab_payload["passed"] is False
+    assert fab_payload["summary"]["n_comments"] == 1
+    assert fab_payload["summary"]["n_responses"] == 1
+    assert [v["code"] for v in fab_payload["violations"]] == ["QUOTE_NOT_IN_MANUSCRIPT"]
+
+    # \\\deletedtext{...} and \\\revised{...} right after \\ in redline must strip cleanly
+    resp_ok = tmp_path / "resp_ok.tex"
+    resp_ok.write_text(
+        "\\begin{document}\n"
+        "Header\\\\\\ReviewerComment{Check line breaks.}\n"
+        "Break\\\\\\AuthorResponse{Verified.}\n"
+        "Break\\\\\\RevisedExcerpt{Second line stays clean.}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    redline = tmp_path / "redline.tex"
+    redline.write_text(
+        "\\begin{document}\n"
+        "First line\\\\\\deletedtext{removed old text}\n"
+        "\\revised{Second line stays clean.}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    res_ok = _run(
+        "--manuscript", str(manuscript),
+        "--response", str(resp_ok),
+        "--redline", str(redline),
+        "--expected-comments", "1",
+        "--json",
+    )
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+    assert json.loads(res_ok.stdout)["summary"]["redline_matched"] is True
+
+    # Also verify \\\revised{...} right after \\ preserves the \\ line break
+    manuscript_inline = tmp_path / "main_inline.tex"
+    manuscript_inline.write_text(
+        "\\begin{document}\nFirst line\\\\Second line stays clean.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    redline_rev = tmp_path / "redline_rev.tex"
+    redline_rev.write_text(
+        "\\begin{document}\n"
+        "First line\\\\\\revised{Second line stays clean.}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    res_rev = _run(
+        "--manuscript", str(manuscript_inline),
+        "--response", str(resp_ok),
+        "--redline", str(redline_rev),
+        "--expected-comments", "1",
+        "--json",
+    )
+    assert res_rev.returncode == 0, res_rev.stdout + res_rev.stderr
+    assert json.loads(res_rev.stdout)["summary"]["redline_matched"] is True
+
+
+def test_redline_optional_bracket_args_on_textcolor_and_color(tmp_path: Path):
+    clean = tmp_path / "clean.tex"
+    clean.write_text(
+        "\\begin{document}\nWe adopt RGB highlights and adaptive steps.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    resp = tmp_path / "resp.tex"
+    resp.write_text(
+        "\\ReviewerComment{C1}\\AuthorResponse{R1}\\RevisedExcerpt{adaptive steps.}\n",
+        encoding="utf-8",
+    )
+    redline = tmp_path / "redline.tex"
+    redline.write_text(
+        "\\begin{document}\n"
+        "We adopt \\textcolor[RGB]{0,0,255}{RGB highlights} and "
+        "\\color[RGB]{0,0,255}adaptive \\revised[id=R1]{steps}.\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    res = _run(
+        "--manuscript", str(clean),
+        "--response", str(resp),
+        "--redline", str(redline),
+        "--json",
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert json.loads(res.stdout)["summary"]["redline_matched"] is True
+
+
+def test_unclosed_macro_brace_fails_loudly(tmp_path: Path):
+    clean = tmp_path / "clean.tex"
+    clean.write_text("\\begin{document}Valid text.\\end{document}\n", encoding="utf-8")
+
+    for macro in ("RevisedExcerpt", "revtext"):
+        bad_resp = tmp_path / f"unclosed_{macro}.tex"
+        bad_resp.write_text(
+            f"\\ReviewerComment{{C1}}\\AuthorResponse{{R1}}\\{macro}{{unclosed brace\n",
+            encoding="utf-8",
+        )
+        res = _run("--manuscript", str(clean), "--response", str(bad_resp), "--json")
+        assert res.returncode == 2, res.stdout + res.stderr
+        payload = json.loads(res.stdout)
+        assert payload["passed"] is False
+        assert "Unclosed" in payload["error"]
+        assert macro in payload["error"]
+
+    ok_resp = tmp_path / "ok_resp.tex"
+    ok_resp.write_text(
+        "\\ReviewerComment{C1}\\AuthorResponse{R1}\\RevisedExcerpt{Valid text.}\n",
+        encoding="utf-8",
+    )
+    bad_redline = tmp_path / "unclosed_textcolor.tex"
+    bad_redline.write_text(
+        "\\begin{document}\\textcolor[RGB]{0,0,255}{unclosed\\end{document}\n",
+        encoding="utf-8",
+    )
+    res_red = _run(
+        "--manuscript", str(clean),
+        "--response", str(ok_resp),
+        "--redline", str(bad_redline),
+        "--json",
+    )
+    assert res_red.returncode == 2, res_red.stdout + res_red.stderr
+    assert "Unclosed" in json.loads(res_red.stdout)["error"]
+
+
+# ---------------------------------------------------------------------------
 # 7. Skill governance, templates & hygiene checks
 # ---------------------------------------------------------------------------
 

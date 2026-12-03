@@ -136,7 +136,7 @@ def test_power_connor_1987_and_boundary_rejections():
     assert res.returncode == 0
     data = json.loads(res.stdout)
     assert data["citation"] == "Connor (1987)"
-    assert isinstance(data["required_n"], int) and data["required_n"] > 0
+    assert isinstance(data["required_n"], int) and data["required_n"] == 85
 
     # power <= 0.5 MUST be rejected with exit 2 (fixes negative-width^2 bug)
     for bad_power in ("0.5", "0.4", "0.1", "1.0", "NaN"):
@@ -209,6 +209,42 @@ def test_null_check_ties_zero_variance_and_draws_contract(tmp_path: Path):
     assert mod._rademacher_draw_is_hit([1.0] * 4, z_crit=1.96, alpha=0.05) is False  # 2*0.5^4 = 0.125 > 0.05
     assert mod._rademacher_draw_is_hit([1.0] * 6, z_crit=1.96, alpha=0.05) is True   # 2*0.5^6 = 0.03125 <= 0.05
     assert mod._rademacher_draw_is_hit([0.0] * 6, z_crit=1.96, alpha=0.05) is False
+
+    # Underflow regression: [1e-200]*8 with mixed signs previously underflowed ss=0.0 -> ~73% FPR
+    assert mod._rademacher_draw_is_hit([1e-200] * 4 + [-1e-200] * 4, alpha=0.05) is False
+    assert mod._rademacher_draw_is_hit([1e-200] * 5 + [-1e-200] * 3, alpha=0.05) is False
+    res_tiny = _run(
+        "null-check",
+        "--diffs", *(["1e-200"] * 8),
+        "--draws", "400", "--min-draws", "50", "--max-fpr", "0.10", "--seed", "0", "--json",
+    )
+    assert res_tiny.returncode == 0
+    d_tiny = json.loads(res_tiny.stdout)
+    assert d_tiny["passed"] is True
+    assert d_tiny["empirical_fpr"] <= 0.10
+    assert d_tiny["ci_upper"] <= 0.10
+
+    # Small-n (n=4) null FPR control via exact Student-t critical value (t_{0.975, 3} ~ 3.1824 vs z=1.96)
+    assert mod.student_t_quantile(0.975, 1) == pytest.approx(12.706204736, rel=1e-6)
+    assert mod.student_t_quantile(0.975, 2) == pytest.approx(4.302652730, rel=1e-6)
+    assert mod.student_t_quantile(0.975, 3) == pytest.approx(3.182446305, rel=1e-6)
+    res_n4 = _run(
+        "null-check",
+        "--diffs", "0.0", "1.0", "1.0", "1.0",
+        "--draws", "400", "--min-draws", "50", "--max-fpr", "0.10", "--seed", "0", "--json",
+    )
+    assert res_n4.returncode == 0
+    d_n4 = json.loads(res_n4.stdout)
+    assert d_n4["hits"] == 0
+    assert d_n4["empirical_fpr"] == 0.0
+    assert d_n4["passed"] is True
+
+    # n=1 edge case handled cleanly via exact binomial (2 * 0.5 > alpha -> 0 hits)
+    res_n1 = _run(
+        "null-check", "--diffs", "1.5", "--draws", "100", "--min-draws", "50", "--max-fpr", "0.10", "--json",
+    )
+    assert res_n1.returncode == 0
+    assert json.loads(res_n1.stdout)["hits"] == 0
 
     # draws < min_draws -> exit 2
     assert _run("null-check", "--diffs", "0", "1", "-1", "--draws", "10", "--min-draws", "50").returncode == 2
@@ -353,3 +389,68 @@ def test_cluster_bootstrap_complete_missing_mismatched_and_margins(tmp_path: Pat
         "cluster-bootstrap", "--input", str(one_cluster_path),
         "--treatment", "ours", "--control", "base", "--json",
     ).returncode == 2
+
+    # 6. Per-item missing model / metadata multiset mismatch -> INCOMPLETE_MISSING_ARMS, exit 2
+    dropped_model_path = _write_jsonl(
+        tmp_path / "dropped_model.jsonl",
+        [
+            {"item_id": "q1", "arm": "base", "model": "m1", "template": "t1", "score": 0.4},
+            {"item_id": "q1", "arm": "base", "model": "m2", "template": "t1", "score": 0.5},
+            {"item_id": "q2", "arm": "base", "model": "m1", "template": "t1", "score": 0.6},
+            {"item_id": "q2", "arm": "base", "model": "m2", "template": "t1", "score": 0.7},
+            {"item_id": "q1", "arm": "ours", "model": "m1", "template": "t1", "score": 0.8},
+            {"item_id": "q1", "arm": "ours", "model": "m2", "template": "t1", "score": 0.9},
+            {"item_id": "q2", "arm": "ours", "model": "m1", "template": "t1", "score": 0.9},
+        ],
+    )
+    res_dropped_model = _run(
+        "cluster-bootstrap", "--input", str(dropped_model_path),
+        "--treatment", "ours", "--control", "base", "--json",
+    )
+    assert res_dropped_model.returncode == 2
+    d_dropped = json.loads(res_dropped_model.stdout)
+    assert d_dropped["status"] == "INCOMPLETE_MISSING_ARMS"
+    assert d_dropped["mismatched_arms"] == ["base"]
+
+    # Same row count per item but mismatched (model, template) multiset -> INCOMPLETE_MISSING_ARMS, exit 2
+    dup_model_path = _write_jsonl(
+        tmp_path / "dup_model.jsonl",
+        [
+            {"item_id": "q1", "arm": "base", "model": "m1", "score": 0.4},
+            {"item_id": "q1", "arm": "base", "model": "m2", "score": 0.5},
+            {"item_id": "q2", "arm": "base", "model": "m1", "score": 0.6},
+            {"item_id": "q1", "arm": "ours", "model": "m1", "score": 0.8},
+            {"item_id": "q1", "arm": "ours", "model": "m1", "score": 0.9},
+            {"item_id": "q2", "arm": "ours", "model": "m1", "score": 0.9},
+        ],
+    )
+    res_dup = _run(
+        "cluster-bootstrap", "--input", str(dup_model_path),
+        "--treatment", "ours", "--control", "base", "--json",
+    )
+    assert res_dup.returncode == 2
+    assert json.loads(res_dup.stdout)["status"] == "INCOMPLETE_MISSING_ARMS"
+
+    # 7. --treatment / --control whitespace stripping
+    res_ws = _run(
+        "cluster-bootstrap", "--input", str(pos_path),
+        "--treatment", " ours ", "--control", " base ",
+        "--expected-arms", " base , ours ", "--n-boot", "200", "--seed", "0", "--json",
+    )
+    assert res_ws.returncode == 0
+    assert json.loads(res_ws.stdout)["status"] == "OK"
+
+    # Same arm name after stripping -> exit 2
+    assert _run(
+        "cluster-bootstrap", "--input", str(pos_path),
+        "--treatment", "ours ", "--control", " ours", "--json",
+    ).returncode == 2
+
+
+def test_mcnemar_help_clarifies_direction():
+    help_res = _run("mcnemar", "--help")
+    assert help_res.returncode == 0
+    normalized = " ".join(help_res.stdout.split())
+    assert "baseline wrong, method right / method wins" in normalized
+    assert "baseline right, method wrong / baseline wins" in normalized
+    assert "b01 > b10" in normalized

@@ -210,3 +210,35 @@ def test_safe_review_window_gpu_prep_rules():
     assert "already-frozen" in colab_text and "GO`-locked" in colab_text
     assert "GO_SMOKE" in colab_text and "GO_FULL" in colab_text
     assert "40GB" in colab_text and "A100" in colab_text
+
+    # [F-06] Isolated frozen-SHA directory / zero-shared-diff guard for step 4(c)
+    for doc_name, section_text in (
+        ("multi-session-research-ops/SKILL.md", sec_2),
+        ("handoff_templates.md", sec_c),
+        ("colab-gpu-experiment-ops/SKILL.md", colab_text),
+    ):
+        assert "separate isolated directory" in section_text, doc_name
+        assert "frozen commit SHA" in section_text, doc_name
+        assert "<commit_sha>" in section_text, doc_name
+        assert "git diff" in section_text, doc_name
+        assert "zero shared loader/util/config changes" in section_text, doc_name
+
+
+def test_handoff_templates_aligned_with_gates_prep_and_plain_chinese():
+    text = HANDOFF_PATH.read_text(encoding="utf-8")
+    sec_0 = _extract_section(text, "(0)")
+    sec_b = _extract_section(text, "(b)")
+    sec_d = _extract_section(text, "(d)")
+
+    assert "gemini-4-neon-high" in sec_0
+    assert "gemini-4-hydrogen-high" in sec_0
+    assert "通俗直白的简体中文大白话" in sec_0
+    for gate in ("GO_PLAN", "GO_SMOKE", "GO_FULL", "GO_CLOSEOUT", "CONDITIONAL", "STOP & FIX"):
+        assert gate in sec_0
+        assert gate in sec_b
+    assert "template (e)" in sec_0 and "template (f)" in sec_0
+    assert "template `(e)`" in sec_b and "template `(f)`" in sec_b
+    assert "Safe Review-Window GPU Prep" in sec_0
+    assert "Safe Review-Window GPU Prep" in sec_d
+    assert "template `(e)`" in sec_d
+    assert "CONDITIONAL" in sec_d

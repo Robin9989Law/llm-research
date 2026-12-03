@@ -104,6 +104,39 @@ def test_check_theory_four_witnesses_rejects_zero_nuisance():
             mechanism="Removing Assumption 2 breaks contraction and diverges.",
         )
 
+    # Reject bool / None / empty-dict returns from nonzero_nuisance when sensitivity_control is str
+    for bad_nuis in (lambda: True, lambda: None, lambda: {"other": 1.0}):
+        with pytest.raises(AssertionError, match="nonzero_nuisance"):
+            redlines.check_theory_four_witnesses(
+                lambda: True,
+                bad_nuis,
+                lambda: True,
+                lambda: False,
+                sensitivity_control="sigma=0.2 vs sigma=0.0",
+                mechanism="Removing Assumption 2 breaks contraction and diverges.",
+            )
+
+    # Dict with finite non-zero "effect" + numeric baseline comparison
+    with pytest.raises(AssertionError, match="差值为零"):
+        redlines.check_theory_four_witnesses(
+            lambda: True,
+            lambda: {"effect": 0.4},
+            lambda: True,
+            lambda: False,
+            sensitivity_control=0.4,
+            mechanism="Removing Assumption 2 breaks contraction and diverges.",
+        )
+
+    ok_effect = redlines.check_theory_four_witnesses(
+        lambda: True,
+        lambda: {"effect": 0.4},
+        lambda: True,
+        lambda: False,
+        sensitivity_control=0.1,
+        mechanism="Removing Assumption 2 breaks contraction and diverges.",
+    )
+    assert ok_effect["passed"] is True
+
 
 def test_check_theory_four_witnesses_rejects_non_failing_premise_removal():
     with pytest.raises(AssertionError, match="撤掉关键前提必败验证"):
@@ -112,6 +145,33 @@ def test_check_theory_four_witnesses_rejects_non_failing_premise_removal():
             lambda: 0.4,
             lambda: True,
             lambda: {"passed": True},
+            sensitivity_control=lambda: 0.1,
+            mechanism="Removing Assumption 2 breaks contraction and diverges.",
+        )
+
+    # Accidental coding bugs (NameError / SyntaxError) in premise_removal must surface, NOT pass!
+    def broken_name_error():
+        return undefined_symbol_in_witness  # noqa: F821
+
+    with pytest.raises(NameError):
+        redlines.check_theory_four_witnesses(
+            lambda: True,
+            lambda: 0.4,
+            lambda: True,
+            broken_name_error,
+            sensitivity_control=lambda: 0.1,
+            mechanism="Removing Assumption 2 breaks contraction and diverges.",
+        )
+
+    def broken_syntax_error():
+        compile("def bad(:", "<string>", "exec")
+
+    with pytest.raises(SyntaxError):
+        redlines.check_theory_four_witnesses(
+            lambda: True,
+            lambda: 0.4,
+            lambda: True,
+            broken_syntax_error,
             sensitivity_control=lambda: 0.1,
             mechanism="Removing Assumption 2 breaks contraction and diverges.",
         )
@@ -138,6 +198,33 @@ def test_check_theory_four_witnesses_rejects_tautological_mechanism(bad_mechanis
             sensitivity_control=lambda: 0.1,
             mechanism=bad_mechanism,
         )
+
+
+@pytest.mark.parametrize(
+    "valid_negated_mechanism",
+    [
+        "该命题在移除前提后不是恒真式，存在明确反例。",
+        "并非恒真命题，去掉假设 A1 后收敛失败。",
+        "This bound is not a tautology once assumption A1 is removed.",
+        "The invariant is never always true under positive noise.",
+        "Does not hold trivially when the Lipschitz constant exceeds 1.",
+    ],
+)
+def test_check_theory_four_witnesses_allows_negated_tautology_explanations(
+    valid_negated_mechanism: str,
+):
+    def _raise_value_error():
+        raise ValueError("Premise A1 violated")
+
+    res = redlines.check_theory_four_witnesses(
+        lambda: True,
+        lambda: 0.4,
+        lambda: True,
+        _raise_value_error,
+        sensitivity_control=lambda: 0.1,
+        mechanism=valid_negated_mechanism,
+    )
+    assert res["passed"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +308,66 @@ def test_check_tests_reference_symbols_imports_aliases_and_dead_branches(tmp_pat
     )
     with pytest.raises(AssertionError, match="evaluate_item"):
         redlines.check_tests_reference_symbols([shadowed_test], ["evaluate_item"])
+
+    # Dead `if not True:` and `if 0:` branches must NOT count as reachable calls
+    dead_not_true_test = tmp_path / "test_dead_not_true.py"
+    dead_not_true_test.write_text(
+        "\n".join(
+            [
+                "from pkg.core import evaluate_item",
+                "",
+                "def test_dead_not_true():",
+                "    if not True:",
+                "        evaluate_item(1)",
+                "    if 0:",
+                "        evaluate_item(2)",
+                "    assert True",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="evaluate_item"):
+        redlines.check_tests_reference_symbols([dead_not_true_test], ["evaluate_item"])
+
+    # Branch-local shadowing in `if` must NOT clobber sibling `else` branch
+    branch_isolated_ok = tmp_path / "test_branch_isolated_ok.py"
+    branch_isolated_ok.write_text(
+        "\n".join(
+            [
+                "from pkg.core import evaluate_item",
+                "",
+                "def test_branch_ok(flag):",
+                "    if flag:",
+                "        evaluate_item = lambda x: 1",
+                "        evaluate_item(1)",
+                "    else:",
+                "        assert evaluate_item(2) == 2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    found_branch = redlines.check_tests_reference_symbols([branch_isolated_ok], ["evaluate_item"])
+    assert found_branch["evaluate_item"] == [str(branch_isolated_ok)]
+
+    # Import inside `if` branch must NOT leak into sibling `else` branch
+    branch_import_leak = tmp_path / "test_branch_import_leak.py"
+    branch_import_leak.write_text(
+        "\n".join(
+            [
+                "def test_branch_leak(flag):",
+                "    if flag:",
+                "        from pkg.core import evaluate_item",
+                "    else:",
+                "        evaluate_item(2)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="evaluate_item"):
+        redlines.check_tests_reference_symbols([branch_import_leak], ["evaluate_item"])
 
 
 # ---------------------------------------------------------------------------

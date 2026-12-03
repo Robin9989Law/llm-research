@@ -535,9 +535,16 @@ def check_resume_idempotency(
 # 7. 理论命题四项反例证人校验 + 静态 AST 与运行时双保险调用检查
 # ---------------------------------------------------------------------------
 
-NEGATED_TAUTOLOGY_RE = re.compile(r"(?<![非不未否])恒真")
+NEGATED_TAUTOLOGY_RE = re.compile(
+    r"(?<![非不未否])(?<!不是)(?<!并非)(?<!绝非)(?<!绝不)(?<!不再)(?<!不会)(?<!不能)(?<!并不)(?<!并未)(?<!没有)恒真"
+)
+_TRIVIAL_NEG_PREFIX = (
+    r"(?<!non[- ])(?<!\bnot\s)(?<!\bnot\sa\s)(?<!\bnot\san\s)(?<!\bnever\s)(?<!\bno\s)"
+    r"(?<!\bnever\sa\s)(?<!\bnever\san\s)(?<!n't\s)(?<!n't\sa\s)"
+    r"(?<!\bnot\shold\s)(?<!\bn't\shold\s)"
+)
 TRIVIAL_TAUTOLOGY_RE = re.compile(
-    r"(?<!non[- ])\btautolog(?:y|ical)\b|\balways\s+true\b|\bby\s+construction\b|\btrivially\b|\bby\s+definition\b",
+    rf"{_TRIVIAL_NEG_PREFIX}(?:\btautolog(?:y|ical)\b|\balways\s+true\b|\bby\s+construction\b|\btrivially\b|\bby\s+definition\b)",
     re.IGNORECASE,
 )
 
@@ -563,28 +570,29 @@ def _run_pass_witness(fn: Callable[[], Any], label: str) -> Any:
     return res
 
 
+_NUISANCE_VALUE_KEYS = ("nuisance", "delta", "effect")
+_PAIRED_COMPARE_KEYS = ("effect", "value", "score", "output")
+
+
 def _validate_sensitivity_control(
     nuis_res: Any,
     sensitivity_control: Any,
     min_nuisance_delta: float,
 ) -> None:
     label = "非零干扰项灵敏度验证（nonzero_nuisance）"
-    if isinstance(nuis_res, dict):
-        if "nuisance" in nuis_res:
-            val = nuis_res["nuisance"]
-            assert _is_finite_number(val) and abs(float(val)) > min_nuisance_delta, (
-                f"{label} 的干扰幅度为零或非有限值（防止在干净数据上假零通过）：{val!r}"
-            )
-        if "delta" in nuis_res:
-            delta = nuis_res["delta"]
-            assert _is_finite_number(delta) and abs(float(delta)) > min_nuisance_delta, (
-                f"{label} 的灵敏度差值为零或非有限值：{delta!r}"
-            )
 
     if sensitivity_control is None:
-        if isinstance(nuis_res, dict) and "sensitivity_control" in nuis_res and (
-            "nuisance" in nuis_res or "delta" in nuis_res
+        if (
+            isinstance(nuis_res, dict)
+            and "sensitivity_control" in nuis_res
+            and any(k in nuis_res for k in _NUISANCE_VALUE_KEYS)
         ):
+            for key in _NUISANCE_VALUE_KEYS:
+                if key in nuis_res:
+                    val = nuis_res[key]
+                    assert _is_finite_number(val) and abs(float(val)) > min_nuisance_delta, (
+                        f"{label} 字段 {key!r} 的取值必须为非零有限实数（防止在干净数据上假零通过）：{val!r}"
+                    )
             sc = nuis_res["sensitivity_control"]
             assert isinstance(sc, str) and sc.strip(), (
                 f"{label} 返回字典中的 sensitivity_control 必须是非空说明字符串"
@@ -594,6 +602,46 @@ def _validate_sensitivity_control(
             f"{label} 必须提供显式的 sensitivity_control 对照检查"
             "（可调用对象、字典、非零数值或非空对照说明）"
         )
+
+    if _is_finite_number(nuis_res):
+        assert abs(float(nuis_res)) > min_nuisance_delta, (
+            f"{label} 返回了零干扰幅度：{nuis_res!r}"
+        )
+    elif isinstance(nuis_res, dict):
+        present_keys = [k for k in _NUISANCE_VALUE_KEYS if k in nuis_res]
+        assert present_keys, (
+            f"{label} 返回字典必须包含非零数值字段 'nuisance'、'delta' 或 'effect'：{nuis_res!r}"
+        )
+        for key in present_keys:
+            val = nuis_res[key]
+            assert _is_finite_number(val) and abs(float(val)) > min_nuisance_delta, (
+                f"{label} 字段 {key!r} 的取值为零或非有限实数（防止在干净数据上假零通过）：{val!r}"
+            )
+    else:
+        raise AssertionError(
+            f"{label} 必须返回有限非零实数或包含非零 'nuisance'/'delta'/'effect' 字段的字典，"
+            f"不能返回 {nuis_res!r}"
+        )
+
+    def _assert_numeric_diff_against_baseline(ctrl_num: float) -> None:
+        if _is_finite_number(nuis_res):
+            assert abs(float(nuis_res) - ctrl_num) > min_nuisance_delta, (
+                f"{label} 与 sensitivity_control 对照差值为零：{nuis_res!r} vs {ctrl_num!r}"
+            )
+            return
+        assert isinstance(nuis_res, dict)
+        for key in _PAIRED_COMPARE_KEYS:
+            if key in nuis_res:
+                val = nuis_res[key]
+                assert _is_finite_number(val) and abs(float(val) - ctrl_num) > min_nuisance_delta, (
+                    f"{label} 在 {key!r} 上与 sensitivity_control 差值为零：{val!r} vs {ctrl_num!r}"
+                )
+                return
+        if "delta" not in nuis_res and "nuisance" in nuis_res:
+            val = nuis_res["nuisance"]
+            assert _is_finite_number(val) and abs(float(val) - ctrl_num) > min_nuisance_delta, (
+                f"{label} 在 'nuisance' 上与 sensitivity_control 差值为零：{val!r} vs {ctrl_num!r}"
+            )
 
     if callable(sensitivity_control):
         ctrl_res = sensitivity_control()
@@ -622,7 +670,7 @@ def _validate_sensitivity_control(
                 )
                 return
             if isinstance(nuis_res, dict):
-                for key in ("value", "score", "output"):
+                for key in ("effect", "value", "score", "output"):
                     if key in nuis_res and key in ctrl_res:
                         a, b = nuis_res[key], ctrl_res[key]
                         assert _is_finite_number(a) and _is_finite_number(b), (
@@ -636,21 +684,7 @@ def _validate_sensitivity_control(
                 f"{label} 的 sensitivity_control 字典缺少 delta、nuisance 或 perturbed/baseline：{ctrl_res!r}"
             )
         if _is_finite_number(ctrl_res):
-            if _is_finite_number(nuis_res):
-                assert abs(float(nuis_res) - float(ctrl_res)) > min_nuisance_delta, (
-                    f"{label} 与 sensitivity_control 对照差值为零：{nuis_res!r} vs {ctrl_res!r}"
-                )
-                return
-            if isinstance(nuis_res, dict) and any(k in nuis_res for k in ("value", "score", "output")):
-                key = next(k for k in ("value", "score", "output") if k in nuis_res)
-                val = nuis_res[key]
-                assert _is_finite_number(val) and abs(float(val) - float(ctrl_res)) > min_nuisance_delta, (
-                    f"{label} 在 {key!r} 上与 sensitivity_control 差值为零：{val!r} vs {ctrl_res!r}"
-                )
-                return
-            assert abs(float(ctrl_res)) > min_nuisance_delta, (
-                f"{label} 的 sensitivity_control 返回了零值：{ctrl_res!r}"
-            )
+            _assert_numeric_diff_against_baseline(float(ctrl_res))
             return
         raise AssertionError(
             f"{label} 的 sensitivity_control 可调用对象返回了不支持的非数值结果：{ctrl_res!r}"
@@ -686,22 +720,11 @@ def _validate_sensitivity_control(
         )
 
     if _is_finite_number(sensitivity_control):
-        if _is_finite_number(nuis_res):
-            assert abs(float(nuis_res) - float(sensitivity_control)) > min_nuisance_delta, (
-                f"{label} 与 sensitivity_control 差值为零：{nuis_res!r} vs {sensitivity_control!r}"
-            )
-        else:
-            assert abs(float(sensitivity_control)) > min_nuisance_delta, (
-                f"{label} 的 sensitivity_control 数值为零：{sensitivity_control!r}"
-            )
+        _assert_numeric_diff_against_baseline(float(sensitivity_control))
         return
 
     if isinstance(sensitivity_control, str):
         assert sensitivity_control.strip(), f"{label} 的 sensitivity_control 说明字符串不能为空"
-        if _is_finite_number(nuis_res):
-            assert abs(float(nuis_res)) > min_nuisance_delta, (
-                f"{label} 返回了零干扰幅度：{nuis_res!r}"
-            )
         return
 
     raise TypeError(
@@ -743,7 +766,7 @@ def check_theory_four_witnesses(
     prem_res: Any = None
     try:
         prem_res = premise_removal()
-    except Exception:
+    except (AssertionError, ValueError, RuntimeError):
         premise_failed = True
     else:
         if prem_res is False:
@@ -764,10 +787,11 @@ def check_theory_four_witnesses(
     assert isinstance(mech, str) and len(mech.strip()) >= min_mechanism_len, (
         f"撤掉关键前提必败验证必须提供至少 {min_mechanism_len} 个字符的失效机制说明（mechanism），当前为：{mech!r}"
     )
-    assert NEGATED_TAUTOLOGY_RE.search(mech) is None, (
+    norm_mech = re.sub(r"\s+", " ", mech.strip())
+    assert NEGATED_TAUTOLOGY_RE.search(norm_mech) is None, (
         f"撤掉关键前提必败验证的机制说明不能是同义反复空话（命中未否定“恒真”）：{mech!r}"
     )
-    assert TRIVIAL_TAUTOLOGY_RE.search(mech) is None, (
+    assert TRIVIAL_TAUTOLOGY_RE.search(norm_mech) is None, (
         f"撤掉关键前提必败验证的机制说明不能使用同义反复或敷衍套话：{mech!r}"
     )
 
@@ -781,6 +805,23 @@ def check_theory_four_witnesses(
 
 
 def _literal_truth(node: ast.AST) -> bool | None:
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _literal_truth(node.operand)
+        return (not inner) if inner is not None else None
+    if isinstance(node, ast.BoolOp):
+        vals = [_literal_truth(v) for v in node.values]
+        if isinstance(node.op, ast.And):
+            if any(v is False for v in vals):
+                return False
+            if all(v is True for v in vals):
+                return True
+            return None
+        if isinstance(node.op, ast.Or):
+            if any(v is True for v in vals):
+                return True
+            if all(v is False for v in vals):
+                return False
+            return None
     try:
         return bool(ast.literal_eval(node))
     except Exception:
@@ -885,8 +926,13 @@ def _collect_reachable_calls_and_imports(
                 elif truth is True:
                     visit_block(stmt.body, env)
                 else:
-                    visit_block(stmt.body, env)
-                    visit_block(stmt.orelse, env)
+                    then_env = dict(env)
+                    else_env = dict(env)
+                    visit_block(stmt.body, then_env)
+                    visit_block(stmt.orelse, else_env)
+                    merged = {k: v for k, v in then_env.items() if else_env.get(k) == v}
+                    env.clear()
+                    env.update(merged)
             elif isinstance(stmt, ast.While):
                 visit_expr(stmt.test, env)
                 truth = _literal_truth(stmt.test)

@@ -323,20 +323,91 @@ def clopper_pearson_upper(hits: int, draws: int, alpha: float) -> float:
     return hi
 
 
-def _rademacher_draw_is_hit(d_signed: list[float], *, z_crit: float, alpha: float) -> bool:
+def student_t_cdf(t: float, df: int) -> float:
+    """Exact Student-t CDF for integer degrees of freedom df >= 1."""
+    if isinstance(df, bool) or not isinstance(df, int) or df < 1:
+        raise ValueError(f"df must be an integer >= 1, got {df!r}")
+    if not math.isfinite(t):
+        if math.isnan(t):
+            raise ValueError("t must not be NaN")
+        return 1.0 if t > 0.0 else 0.0
+    if t == 0.0:
+        return 0.5
+    if t < 0.0:
+        return 1.0 - student_t_cdf(-t, df)
+
+    root_df = math.sqrt(df)
+    r = math.hypot(t, root_df)
+    s = t / r
+    c = root_df / r
+    c2 = c * c
+    if df == 1:
+        a = (2.0 / math.pi) * math.atan(t)
+    elif df % 2 == 1:
+        theta = math.atan2(t, root_df)
+        term = 1.0
+        poly = 1.0
+        for k in range(2, df - 1, 2):
+            term *= (k / (k + 1.0)) * c2
+            poly += term
+        a = (2.0 / math.pi) * (theta + s * c * poly)
+    else:
+        term = 1.0
+        poly = 1.0
+        for k in range(1, df - 1, 2):
+            term *= (k / (k + 1.0)) * c2
+            poly += term
+        a = s * poly
+    return 0.5 * (1.0 + min(1.0, max(0.0, a)))
+
+
+def student_t_quantile(probability: float, df: int) -> float:
+    """Return Student-t quantile t_{p, df} via exact integer-df trig CDF + bisection."""
+    if isinstance(df, bool) or not isinstance(df, int) or df < 1:
+        raise ValueError(f"df must be an integer >= 1, got {df!r}")
+    if not math.isfinite(probability) or not 0.0 < probability < 1.0:
+        raise ValueError(f"Probability must be strictly between 0 and 1, got {probability!r}")
+    if probability == 0.5:
+        return 0.0
+    if probability < 0.5:
+        return -student_t_quantile(1.0 - probability, df)
+
+    lo = 0.0
+    hi = 2.0
+    while student_t_cdf(hi, df) < probability and hi < 1e100:
+        hi *= 2.0
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if student_t_cdf(mid, df) < probability:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _rademacher_draw_is_hit(
+    d_signed: list[float],
+    *,
+    t_crit: float | None = None,
+    z_crit: float | None = None,
+    alpha: float,
+) -> bool:
     n = len(d_signed)
-    mean = sum(d_signed) / n
-    # Exact check for zero-variance vector (all elements equal).
-    lo = min(d_signed)
-    hi = max(d_signed)
-    if hi == lo:
-        if mean == 0.0:
+    if n == 0:
+        return False
+    # Exact check for constant vector (all elements equal), avoiding variance underflow.
+    if all(x == d_signed[0] for x in d_signed):
+        if d_signed[0] == 0.0:
             return False
-        n_nonzero = sum(1 for x in d_signed if x != 0.0)
-        return (2.0 * (0.5 ** n_nonzero)) <= alpha
+        return (2.0 * (0.5 ** n)) <= alpha
     if n < 2:
         return False
-    ss = sum((x - mean) * (x - mean) for x in d_signed)
+    max_abs = max(abs(x) for x in d_signed)
+    if max_abs == 0.0:
+        return False
+    scaled = [x / max_abs for x in d_signed]
+    mean = sum(scaled) / n
+    ss = sum((x - mean) * (x - mean) for x in scaled)
     if ss <= 0.0:
         if mean == 0.0:
             return False
@@ -346,7 +417,13 @@ def _rademacher_draw_is_hit(d_signed: list[float], *, z_crit: float, alpha: floa
     se = sd / math.sqrt(n)
     if se == 0.0:
         return False
-    return abs(mean) / se >= z_crit
+    if t_crit is not None:
+        crit = t_crit
+    elif z_crit is not None:
+        crit = z_crit
+    else:
+        crit = student_t_quantile(1.0 - alpha / 2.0, n - 1)
+    return abs(mean) / se >= crit
 
 
 def run_null_check(
@@ -391,13 +468,13 @@ def run_null_check(
             raise ValueError("--diffs must contain at least one value")
         diffs = [_finite_float(v, "--diffs element") for v in diffs_raw]
 
-    z_crit = normal_quantile(1.0 - alpha_val / 2.0)
-    rng = random.Random(seed)
     n = len(diffs)
+    t_crit = student_t_quantile(1.0 - alpha_val / 2.0, n - 1) if n >= 2 else None
+    rng = random.Random(seed)
     hits = 0
     for _ in range(draws):
         d_signed = [d if rng.randrange(2) else -d for d in diffs]
-        if _rademacher_draw_is_hit(d_signed, z_crit=z_crit, alpha=alpha_val):
+        if _rademacher_draw_is_hit(d_signed, t_crit=t_crit, alpha=alpha_val):
             hits += 1
 
     empirical_fpr = hits / draws
@@ -452,6 +529,14 @@ def _extract_outcome(row: dict[str, Any], idx: int) -> float:
     raise ValueError(f"row {idx}: must contain numeric 'score' or boolean 'correct'")
 
 
+def _norm_meta_field(val: Any) -> tuple[bool, str]:
+    if val is None:
+        return (False, "")
+    if isinstance(val, (dict, list)):
+        return (True, json.dumps(val, sort_keys=True, ensure_ascii=False))
+    return (True, str(val).strip())
+
+
 def run_cluster_bootstrap(
     *,
     input_path: Path,
@@ -465,9 +550,11 @@ def run_cluster_bootstrap(
     require_non_inferior: bool,
 ) -> tuple[dict[str, Any], int]:
     """Run item-clustered bootstrap; return (payload, exit_code_override_or_0)."""
-    if not treatment.strip() or not control.strip():
+    treatment_clean = treatment.strip()
+    control_clean = control.strip()
+    if not treatment_clean or not control_clean:
         raise ValueError("--treatment and --control must be non-empty")
-    if treatment == control:
+    if treatment_clean == control_clean:
         raise ValueError("--treatment and --control must be distinct")
     if n_boot < 1:
         raise ValueError("--n-boot must be >= 1")
@@ -490,15 +577,22 @@ def run_cluster_bootstrap(
 
     rows = _load_jsonl_objects(input_path)
     arm_items: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    arm_meta: dict[str, dict[str, list[tuple[tuple[bool, str], tuple[bool, str]]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for idx, row in enumerate(rows, start=1):
         item_id = _extract_item_id(row, idx)
         arm = row.get("arm")
         if not isinstance(arm, str) or not arm.strip():
             raise ValueError(f"row {idx}: missing or invalid arm")
         outcome = _extract_outcome(row, idx)
-        arm_items[arm.strip()][item_id].append(outcome)
+        arm_clean = arm.strip()
+        arm_items[arm_clean][item_id].append(outcome)
+        arm_meta[arm_clean][item_id].append(
+            (_norm_meta_field(row.get("model")), _norm_meta_field(row.get("template")))
+        )
 
-    required_arms = list(dict.fromkeys([treatment, control, *expected_arms]))
+    required_arms = list(dict.fromkeys([treatment_clean, control_clean, *expected_arms]))
     missing_arms = [arm for arm in required_arms if arm not in arm_items]
     if missing_arms:
         return (
@@ -518,10 +612,19 @@ def run_cluster_bootstrap(
             2,
         )
 
-    ref_items = set(arm_items[required_arms[0]])
-    mismatched_arms = [
-        arm for arm in required_arms[1:] if set(arm_items[arm]) != ref_items
-    ]
+    ref_arm = required_arms[0]
+    ref_items = set(arm_items[ref_arm])
+    mismatched_arms: list[str] = []
+    for arm_name in required_arms[1:]:
+        if set(arm_items[arm_name]) != ref_items:
+            mismatched_arms.append(arm_name)
+            continue
+        for cid in ref_items:
+            if len(arm_items[arm_name][cid]) != len(arm_items[ref_arm][cid]) or sorted(
+                arm_meta[arm_name][cid]
+            ) != sorted(arm_meta[ref_arm][cid]):
+                mismatched_arms.append(arm_name)
+                break
     if mismatched_arms:
         return (
             {
@@ -547,8 +650,8 @@ def run_cluster_bootstrap(
         raise ValueError(f"Cluster bootstrap requires n_clusters >= 2, got {n_clusters}")
 
     cluster_diffs = [
-        (sum(arm_items[treatment][cid]) / len(arm_items[treatment][cid]))
-        - (sum(arm_items[control][cid]) / len(arm_items[control][cid]))
+        (sum(arm_items[treatment_clean][cid]) / len(arm_items[treatment_clean][cid]))
+        - (sum(arm_items[control_clean][cid]) / len(arm_items[control_clean][cid]))
         for cid in cluster_ids
     ]
     observed_diff = sum(cluster_diffs) / n_clusters
@@ -602,13 +705,28 @@ def _build_parser() -> argparse.ArgumentParser:
     # mcnemar
     p_mc = subparsers.add_parser("mcnemar", help="Exact paired McNemar binomial test.")
     p_mc.add_argument("--json", action="store_true", dest="json_sub", help="Emit JSON output.")
-    p_mc.add_argument("--b01", type=int, default=None, help="Pairs where method=True, baseline=False.")
-    p_mc.add_argument("--b10", type=int, default=None, help="Pairs where baseline=True, method=False.")
+    p_mc.add_argument(
+        "--b01",
+        type=int,
+        default=None,
+        help="Pairs where baseline wrong, method right / method wins (baseline_correct=False, method_correct=True).",
+    )
+    p_mc.add_argument(
+        "--b10",
+        type=int,
+        default=None,
+        help="Pairs where baseline right, method wrong / baseline wins (baseline_correct=True, method_correct=False).",
+    )
     p_mc.add_argument("--input", type=Path, default=None, help="Paired JSONL (baseline_correct, method_correct).")
     p_mc.add_argument("--alpha", type=str, default="0.05", help="Decimal significance level in (0, 1).")
     p_mc.add_argument("--n-tests", type=int, default=1, help="Number of comparisons.")
     p_mc.add_argument("--correction", choices=("none", "bonferroni"), default="none")
-    p_mc.add_argument("--alternative", choices=("two-sided", "greater"), default="two-sided")
+    p_mc.add_argument(
+        "--alternative",
+        choices=("two-sided", "greater"),
+        default="two-sided",
+        help="Test direction: 'two-sided' or 'greater' (one-sided test for method wins, b01 > b10).",
+    )
     p_mc.add_argument("--require-significant", action="store_true", help="Exit 1 if not significant.")
 
     # power

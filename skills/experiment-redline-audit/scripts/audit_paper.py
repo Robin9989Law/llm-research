@@ -71,6 +71,13 @@ def _load_json_dict(path: Path) -> dict[str, Any]:
 def _extract_metrics(data: dict[str, Any], default_decimals: int) -> dict[str, tuple[float, int]]:
     """Extract {metric_key: (numeric_value, decimals)} from metrics JSON."""
     metrics: dict[str, tuple[float, int]] = {}
+    short_candidates: dict[str, tuple[float, int] | None] = {}
+
+    def _record_short_key(leaf: str, val_tuple: tuple[float, int]) -> None:
+        if leaf in short_candidates:
+            short_candidates[leaf] = None
+        else:
+            short_candidates[leaf] = val_tuple
 
     def _walk(prefix: str, obj: dict[str, Any]) -> None:
         for key, val in obj.items():
@@ -81,20 +88,25 @@ def _extract_metrics(data: dict[str, Any], default_decimals: int) -> dict[str, t
                 dec = val.get("decimals", default_decimals)
                 if isinstance(dec, bool) or not isinstance(dec, int) or dec < 0:
                     raise InputFormatError(f"Invalid decimals for {full_key!r}: {dec!r}")
-                metrics[full_key] = (num * scale, dec)
+                entry = (num * scale, dec)
+                metrics[full_key] = entry
                 if prefix:
-                    metrics.setdefault(key, (num * scale, dec))
+                    _record_short_key(key, entry)
             elif isinstance(val, dict):
                 _walk(full_key, val)
             elif isinstance(val, (int, float)) and not isinstance(val, bool):
                 num = _finite_float(val, f"metrics[{full_key!r}]")
-                metrics[full_key] = (num, default_decimals)
+                entry = (num, default_decimals)
+                metrics[full_key] = entry
                 if prefix:
-                    metrics.setdefault(key, (num, default_decimals))
+                    _record_short_key(key, entry)
             else:
                 raise InputFormatError(f"Unsupported metric entry for {full_key!r}: {val!r}")
 
     _walk("", data)
+    for leaf, entry in short_candidates.items():
+        if entry is not None and leaf not in metrics:
+            metrics[leaf] = entry
     return metrics
 
 
@@ -129,15 +141,13 @@ _STRICT_EXCLUSION_PATTERNS = [
         r"|ref|eqref|label|pageref|autoref|cref|Cref|hspace|vspace|setlength|addtolength|setcounter"
         r"|usepackage|documentclass|includegraphics|scalebox|resizebox)\*?(?:\[[^\]]*\])*\{[^{}]*\}"
     ),
-    # Tabular column specs: \begin{tabular}[t]{l c p{0.48\linewidth}}
-    re.compile(r"\\begin\{(?:tabular|tabularx|longtable|array)\}(?:\[[^\]]*\])?\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}"),
     # Numeric values followed by TeX layout dimensions or CSS/print units
     re.compile(
         r"\b\d+(?:\.\d+)?\s*(?:\\(?:linewidth|textwidth|columnwidth|paperwidth|paperheight|textheight|baselineskip|parskip)\b"
         r"|pt\b|em\b|ex\b|cm\b|mm\b|in\b|bp\b|sp\b|px\b)"
     ),
-    # Model / software / version identifiers like Qwen2.5, Llama-3.1, GPT-4o, v1.2, 7B, 0.5B
-    re.compile(r"\b[A-Za-z]+[-_.]?\d+(?:\.\d+)*(?:-[A-Za-z0-9._-]+)*\b"),
+    # Model / software / version identifiers like Qwen2.5-72B, Llama-3.1-8B, GPT-4o, v1.2, 7B, 0.5B
+    re.compile(r"\b[A-Za-z]+[-_.]?\d+(?:\.\d+)*[A-Za-z]*(?:[-_.][A-Za-z0-9._-]+)*\b"),
     re.compile(r"\b\d+(?:\.\d+)?[BMKbmk]\b"),
     # Statistical thresholds & hyperparameters: p < 0.05, lr = 0.001, $p<0.05$, alpha=0.05, etc.
     re.compile(
@@ -157,10 +167,20 @@ _STRICT_EXCLUSION_PATTERNS = [
     ),
 ]
 
-_TABLE_ENV_RE = re.compile(
-    r"\\begin\{(?:table|table\*|tabular|tabularx|longtable)\}(.*?)\\end\{(?:table|table\*|tabular|tabularx|longtable)\}",
-    re.DOTALL,
+_TABLE_ENV_NAMES = frozenset(
+    {
+        "table",
+        "table*",
+        "wraptable",
+        "sidewaystable",
+        "tabular",
+        "tabular*",
+        "tabularx",
+        "longtable",
+    }
 )
+_TABLE_HEADER_ENV_NAMES = _TABLE_ENV_NAMES | {"array"}
+_TABLE_ENV_TAG_RE = re.compile(r"(?<!\\)(?:\\\\)*(\\(begin|end)\s*\{([^{}]+)\})")
 _NUMERIC_TOKEN_RE = re.compile(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9.])")
 _DECIMAL_TOKEN_RE = re.compile(r"(?<![0-9.])\d+\.\d+(?![0-9.])")
 _PERCENT_INT_RE = re.compile(r"(?<![0-9.])\d+(?=\s*\\%)")
@@ -175,6 +195,113 @@ def _format_decimal(value: float, decimals: int) -> str:
     return f"{rendered:.{decimals}f}"
 
 
+def _consume_balanced_optional(text: str, start: int, open_ch: str, close_ch: str) -> int | None:
+    """Consume balanced delimiters starting at `start`; return end index or None if unclosed."""
+    n = len(text)
+    if start >= n or text[start] != open_ch:
+        return None
+    depth = 0
+    i = start
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _extract_table_env_spans(text: str) -> list[tuple[int, int]]:
+    """Extract balanced outer/standalone table-related environment spans."""
+    spans: list[tuple[int, int]] = []
+    stack: list[str] = []
+    outer_start = -1
+    for m in _TABLE_ENV_TAG_RE.finditer(text):
+        kind = m.group(2)
+        env_name = m.group(3).strip()
+        if env_name not in _TABLE_ENV_NAMES:
+            continue
+        if kind == "begin":
+            if not stack:
+                outer_start = m.start(1)
+            stack.append(env_name)
+        elif stack:
+            if stack[-1] == env_name:
+                stack.pop()
+                if not stack:
+                    spans.append((outer_start, m.end(1)))
+            elif env_name in stack:
+                while stack and stack[-1] != env_name:
+                    stack.pop()
+                if stack:
+                    stack.pop()
+                if not stack:
+                    spans.append((outer_start, m.end(1)))
+    return spans
+
+
+def _skip_spaces(text: str, idx: int) -> int:
+    n = len(text)
+    while idx < n and text[idx].isspace():
+        idx += 1
+    return idx
+
+
+def _consume_opt_bracket(text: str, idx: int) -> int:
+    nxt = _skip_spaces(text, idx)
+    if nxt < len(text) and text[nxt] == "[":
+        end = _consume_balanced_optional(text, nxt, "[", "]")
+        if end is not None:
+            return end
+    return idx
+
+
+def _consume_req_brace(text: str, idx: int) -> int:
+    nxt = _skip_spaces(text, idx)
+    if nxt < len(text) and text[nxt] == "{":
+        end = _consume_balanced_optional(text, nxt, "{", "}")
+        if end is not None:
+            return end
+    return idx
+
+
+def _mask_table_env_headers(text: str) -> str:
+    """Replace \\begin{table/tabular...} and its header width/pos/col-spec args with spaces."""
+    chars = list(text)
+    for m in _TABLE_ENV_TAG_RE.finditer(text):
+        if m.group(2) != "begin":
+            continue
+        env_name = m.group(3).strip()
+        if env_name not in _TABLE_HEADER_ENV_NAMES:
+            continue
+        start = m.start(1)
+        pos = m.end(1)
+        if env_name in {"table", "table*", "sidewaystable"}:
+            pos = _consume_opt_bracket(text, pos)
+        elif env_name in {"tabular", "longtable", "array"}:
+            pos = _consume_opt_bracket(text, pos)
+            pos = _consume_req_brace(text, pos)
+        elif env_name in {"tabular*", "tabularx"}:
+            pos = _consume_req_brace(text, pos)
+            pos = _consume_opt_bracket(text, pos)
+            pos = _consume_req_brace(text, pos)
+        elif env_name == "wraptable":
+            pos = _consume_opt_bracket(text, pos)
+            pos = _consume_req_brace(text, pos)
+            pos = _consume_opt_bracket(text, pos)
+            pos = _consume_req_brace(text, pos)
+        for idx in range(start, pos):
+            if chars[idx] != "\n":
+                chars[idx] = " "
+    return "".join(chars)
+
+
 def _mask_strict_exclusions(text: str) -> str:
     masked = text
     for pat in _STRICT_EXCLUSION_PATTERNS:
@@ -184,14 +311,14 @@ def _mask_strict_exclusions(text: str) -> str:
 
 def _find_strict_table_numbers(tex_body: str) -> list[str]:
     stripped = _strip_tex_comments(tex_body)
-    masked = _mask_strict_exclusions(stripped)
+    covered_spans = _extract_table_env_spans(stripped)
+    header_masked = _mask_table_env_headers(stripped)
+    masked = _mask_strict_exclusions(header_masked)
     hits: list[str] = []
 
-    # Check all numbers inside table/tabular environments.
-    covered_spans: list[tuple[int, int]] = []
-    for tbl_match in _TABLE_ENV_RE.finditer(masked):
-        covered_spans.append(tbl_match.span())
-        for num_match in _NUMERIC_TOKEN_RE.finditer(tbl_match.group(1)):
+    # Check all numbers inside extracted table/tabular environments.
+    for start, end in covered_spans:
+        for num_match in _NUMERIC_TOKEN_RE.finditer(masked[start:end]):
             hits.append(num_match.group(0))
 
     # Outside tables, flag un-excluded decimals and explicit percentages.
@@ -256,11 +383,11 @@ def run_tex_sync(
         comment_stripped = _strip_tex_comments(text)
 
         for tok in blacklist:
-            if re.search(rf"(?<![A-Za-z]){re.escape(tok)}(?![A-Za-z])", text):
+            if re.search(rf"(?<![A-Za-z0-9_]){re.escape(tok)}(?![A-Za-z0-9_])", text, flags=re.IGNORECASE):
                 violations.append({"file": str(tex_path), "rule": "blacklist", "token": tok})
 
         for tok in withdrawn:
-            if re.search(rf"(?<![0-9.]){re.escape(tok)}(?![0-9.])", comment_stripped):
+            if re.search(rf"(?<![0-9.A-Za-z_]){re.escape(tok)}(?![0-9A-Za-z_]|\.[0-9])", comment_stripped):
                 violations.append({"file": str(tex_path), "rule": "withdrawn_number", "token": tok})
 
         if strict_table_numbers:
@@ -283,10 +410,16 @@ def run_tex_sync(
 # ---------------------------------------------------------------------------
 
 _CITE_CMD_RE = re.compile(
-    r"\\(?:[Cc]ite[a-zA-Z]*|[Pp]arencites?|[Tt]extcites?|[Aa]utocites?|[Nn]ocite|"
-    r"[Ff]ullcite|[Ff]ootcites?|[Ss]martcites?|[Ss]upercites?)\*?"
+    r"\\(?:"
+    r"(?:[Cc]ites|[Pp]arencites|[Tt]extcites|[Aa]utocites|[Ff]ootcites|[Ss]martcites|[Ss]upercites|[Ff]ullcites)\*?"
     r"(?:\s*(?:\[[^\]]*\]|\([^)]*\)))*"
     r"((?:\s*(?:\[[^\]]*\])*\s*\{[^{}]+\})+)"
+    r"|"
+    r"(?:[Cc]ite[a-zA-Z]*|[Pp]arencite|[Tt]extcite|[Aa]utocite|[Nn]ocite|"
+    r"[Ff]ullcite|[Ff]ootcite|[Ss]martcite|[Ss]upercite)\*?"
+    r"(?:\s*(?:\[[^\]]*\]|\([^)]*\)))*"
+    r"\s*(\{[^{}]+\})"
+    r")"
 )
 _BRACE_GROUP_RE = re.compile(r"\{([^{}]+)\}")
 
@@ -482,7 +615,7 @@ def extract_tex_citations(tex_text: str) -> list[str]:
     stripped = _strip_tex_comments(tex_text)
     keys: list[str] = []
     for match in _CITE_CMD_RE.finditer(stripped):
-        groups_str = match.group(1)
+        groups_str = match.group(1) or match.group(2)
         for grp in _BRACE_GROUP_RE.finditer(groups_str):
             for part in grp.group(1).split(","):
                 k = part.strip()
@@ -533,7 +666,9 @@ def _parse_svg_numeric(raw: str, context: str) -> float:
     return val
 
 
-def run_svg_check(*, metrics_path: Path, svg_files: list[Path], tol: float) -> dict[str, Any]:
+def run_svg_check(
+    *, metrics_path: Path, svg_files: list[Path], tol: float, allow_empty: bool = False
+) -> dict[str, Any]:
     tol_val = _finite_float(tol, "--tol")
     if tol_val < 0.0:
         raise InputFormatError("--tol must be >= 0")
@@ -565,7 +700,7 @@ def run_svg_check(*, metrics_path: Path, svg_files: list[Path], tol: float) -> d
             lookup_key: str | None = None
             candidates: list[str] = []
             if series_attr and metric_attr:
-                candidates.extend([f"{series_attr}.{metric_attr}", metric_attr, series_attr])
+                candidates.append(f"{series_attr}.{metric_attr}")
             elif metric_attr:
                 candidates.append(metric_attr)
             elif series_attr:
@@ -614,6 +749,18 @@ def run_svg_check(*, metrics_path: Path, svg_files: list[Path], tol: float) -> d
                     }
                 )
 
+    if checked_elements == 0 and not allow_empty:
+        mismatches.append(
+            {
+                "file": ", ".join(str(p) for p in svg_files),
+                "reason": "no_annotated_elements",
+                "detail": (
+                    "Found 0 annotated SVG elements (data-series/data-metric/data-value); "
+                    "pass --allow-empty to allow empty SVGs."
+                ),
+            }
+        )
+
     return {
         "passed": len(mismatches) == 0,
         "svg_files_checked": len(svg_files),
@@ -626,7 +773,7 @@ def run_svg_check(*, metrics_path: Path, svg_files: list[Path], tol: float) -> d
 # Subcommand 4: claim-hygiene
 # ---------------------------------------------------------------------------
 
-_SIG_NUMBER_RE = re.compile(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9.])")
+_SIG_NUMBER_RE = re.compile(r"(?<![0-9.A-Za-z_])\d+(?:\.\d+)?(?![0-9A-Za-z_]|\.[0-9])")
 _SENTENCE_SPLIT_RE = re.compile(r"[。！？\n]+|(?<!\d)\.(?!\d)(?=\s|$)|!(?=\s|$)|\?(?=\s|$)")
 
 _EXPLORATORY_POSITIVE_ZH = ("探索性结果", "标为探索性")
@@ -634,6 +781,17 @@ _EXPLORATORY_POSITIVE_EN_RE = re.compile(r"\bexploratory\b", re.IGNORECASE)
 _EXPLORATORY_PRIMARY_ZH = ("主结果", "主要结果")
 _EXPLORATORY_PRIMARY_EN_RE = re.compile(
     r"\b(?:primary|main|confirmatory)\s+results?\b", re.IGNORECASE
+)
+_EXPLORATORY_PRIMARY_NEGATED_ZH_RE = re.compile(
+    r"(?:不|未|并未|不再|非|不是|并非|勿|切勿|严禁|禁止)(?:作为|纳入|列入|计入|算作|视作|视为|当作|当成|归入|归为)?(?:主结果|主要结果)"
+)
+_EXPLORATORY_PRIMARY_NEGATED_EN_RE = re.compile(
+    r"\b(?:"
+    r"(?:not|never|no\s+longer)\s+(?:(?:treated|reported|counted|used|included|considered)\s+)?(?:as\s+)?(?:an?\s+|the\s+)?|"
+    r"(?:excluded\s+from|outside)\s+(?:the\s+)?|"
+    r"non[-\s]+"
+    r")(?:primary|main|confirmatory)\s+results?\b",
+    re.IGNORECASE,
 )
 _EXPLORATORY_NEGATED_ZH = (
     "非探索性",
@@ -643,7 +801,8 @@ _EXPLORATORY_NEGATED_ZH = (
     "未标为探索性",
 )
 _EXPLORATORY_NEGATED_EN_RE = re.compile(
-    r"\b(?:not\s+(?:an?\s+)?exploratory|non-exploratory)\b", re.IGNORECASE
+    r"\b(?:not\s+(?:an?\s+)?exploratory|no\s+longer\s+(?:an?\s+)?exploratory|non[-\s]+exploratory)\b",
+    re.IGNORECASE,
 )
 
 _VAGUE_ASCII_WORDS = (
@@ -687,6 +846,20 @@ def _split_sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_SPLIT_RE.split(text) if part.strip()]
 
 
+def _looks_like_file_path(item: str) -> bool:
+    s = item.strip()
+    if not s or "\n" in s or "\r" in s:
+        return False
+    lower = s.lower()
+    if lower.endswith((".bib", ".txt", ".md", ".tex")):
+        return True
+    if s.startswith(("/", "./", "../", "~/")) or re.match(r"^[A-Za-z]:[\\/]", s):
+        return True
+    if ("/" in s or "\\" in s) and not any(ch.isspace() for ch in s):
+        return True
+    return False
+
+
 def _check_exploration_firewall(
     *,
     explore_files: list[Path],
@@ -700,7 +873,12 @@ def _check_exploration_firewall(
     exempt: set[str] = set(_split_csv_or_list(exempt_numbers_raw))
     for item in bib_text_items:
         p = Path(item)
-        content = _read_text(p) if p.is_file() else item
+        if p.is_file():
+            content = _read_text(p)
+        elif p.exists() or _looks_like_file_path(item):
+            raise InputFormatError(f"--bib-text file not found or not a regular file: {item}")
+        else:
+            content = item
         for m in _SIG_NUMBER_RE.finditer(content):
             exempt.add(m.group(0))
 
@@ -715,7 +893,7 @@ def _check_exploration_firewall(
         raw = _read_text(ff)
         body = _strip_tex_comments(raw) if ff.suffix.lower() == ".tex" else raw
         for tok in candidate_nums:
-            if re.search(rf"(?<![0-9.]){re.escape(tok)}(?![0-9.])", body):
+            if re.search(rf"(?<![0-9.A-Za-z_]){re.escape(tok)}(?![0-9A-Za-z_]|\.[0-9])", body):
                 leaks.append({"file": str(ff), "rule": "exploration_firewall", "token": tok})
     return leaks
 
@@ -744,7 +922,12 @@ def _check_exploratory_labels(
                 if not _sentence_mentions_key(sentence, key):
                     continue
                 total_mentions += 1
-                if any(tok in sentence for tok in _EXPLORATORY_PRIMARY_ZH) or _EXPLORATORY_PRIMARY_EN_RE.search(sentence):
+                primary_check_sentence = _EXPLORATORY_PRIMARY_NEGATED_EN_RE.sub(
+                    " ", _EXPLORATORY_PRIMARY_NEGATED_ZH_RE.sub(" ", sentence)
+                )
+                if any(tok in primary_check_sentence for tok in _EXPLORATORY_PRIMARY_ZH) or _EXPLORATORY_PRIMARY_EN_RE.search(
+                    primary_check_sentence
+                ):
                     violations.append(
                         {
                             "file": str(df),
@@ -886,6 +1069,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_svg.add_argument("--metrics", type=Path, required=True, help="Metrics JSON path.")
     p_svg.add_argument("--svg-files", nargs="+", type=Path, required=True, help="Target .svg files.")
     p_svg.add_argument("--tol", type=float, default=1e-6, help="Absolute comparison tolerance.")
+    p_svg.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Allow SVGs with zero annotated elements without failing.",
+    )
 
     # claim-hygiene
     p_ch = subparsers.add_parser("claim-hygiene", help="Exploration firewall, exploratory labels, vague words.")
@@ -932,7 +1120,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.subcommand == "bib-check":
             res = run_bib_check(bib_path=args.bib, tex_files=args.tex_files)
         elif args.subcommand == "svg-check":
-            res = run_svg_check(metrics_path=args.metrics, svg_files=args.svg_files, tol=args.tol)
+            res = run_svg_check(
+                metrics_path=args.metrics,
+                svg_files=args.svg_files,
+                tol=args.tol,
+                allow_empty=args.allow_empty,
+            )
         elif args.subcommand == "claim-hygiene":
             res = run_claim_hygiene(args)
         else:

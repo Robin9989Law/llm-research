@@ -90,7 +90,7 @@ Every Reviewer sign-off (`GO_PLAN`, `GO_SMOKE`, `GO_FULL`, `GO_CLOSEOUT`, or `CO
    - **Safe Review-Window GPU Prep (`评审等待期防显卡空转`)**: If a GPU is already provisioned, do **not** leave it passively idle while waiting for review. Instead, run only safe prep tasks that are strictly isolated from the pending code and Holdout sets:
      1. **Cache Warmup**: Download/warm required model weights and tokenizers into local cache;
      2. **Hardware Probes**: Run real VRAM / KV-cache / chat-template / throughput probes on synthetic or public dummy inputs (e.g., verifying peak memory `<= 0.88 * VRAM` and OOM-halving batch fallback, never touching Holdout splits);
-     3. **Already-Approved Frozen Work**: Run **already-approved, frozen** independent upstream assets or decoupled baselines whose code and inputs are already `GO`-locked and share no code dependency or output directory with the branch under review.
+     3. **Already-Approved Frozen Work**: Run **already-approved, frozen** independent upstream assets or decoupled baselines whose code and inputs are already `GO`-locked and share no code dependency or output directory with the branch under review—and **MUST execute inside a separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
    - **Hard Redlines During Review Wait**:
      - **NEVER** run the pending/unapproved branch's Smoke or Full Eval;
      - **NEVER** touch Holdout splits (avoiding `HOLDOUT_CONTAMINATION`);

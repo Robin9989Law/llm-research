@@ -328,3 +328,279 @@ def test_claim_hygiene_firewall_exploratory_labels_and_vague_words(tmp_path: Pat
     assert res_w_bad.returncode == 1
     flagged = {v["word"] for v in json.loads(res_w_bad.stdout)["violations"]}
     assert flagged == {"strong", "显著提升"}
+
+
+def test_f01_strict_table_numbers_nested_standalone_and_model_versions(tmp_path: Path):
+    # Standalone tabular with integer must fail; GPT-4o / Llama-3.1-8B / Qwen2.5-72B must NOT false-flag
+    standalone_bad = tmp_path / "standalone_bad.tex"
+    standalone_bad.write_text(
+        r"""
+        \begin{tabular}{lc}
+        Model & Score \\
+        GPT-4o & \AccMain \\
+        Llama-3.1-8B & 85 \\
+        \end{tabular}
+        """,
+        encoding="utf-8",
+    )
+    res_standalone = _run(
+        "tex-sync", "--tex-files", str(standalone_bad), "--strict-table-numbers", "--json"
+    )
+    assert res_standalone.returncode == 1
+    tokens = [
+        v["token"]
+        for v in json.loads(res_standalone.stdout)["violations"]
+        if v["rule"] == "strict_table_number"
+    ]
+    assert tokens == ["85"]
+
+    # Double sub-tabular inside \begin{table} + trailing \caption must all be scanned
+    double_tbl = tmp_path / "double_tbl.tex"
+    double_tbl.write_text(
+        r"""
+        \begin{table}[t]
+        \begin{tabular}{lc}
+        GPT-4o & \AccMain \\
+        \end{tabular}
+        \begin{tabularx}{0.8\linewidth}[t]{p{0.4\linewidth}X}
+        Qwen2.5-72B & 77 \\
+        \end{tabularx}
+        \caption{Overall score reaches 91 on this split.}
+        \end{table}
+        """,
+        encoding="utf-8",
+    )
+    res_double = _run(
+        "tex-sync", "--tex-files", str(double_tbl), "--strict-table-numbers", "--json"
+    )
+    assert res_double.returncode == 1
+    tokens_double = [
+        v["token"]
+        for v in json.loads(res_double.stdout)["violations"]
+        if v["rule"] == "strict_table_number"
+    ]
+    assert tokens_double == ["77", "91"]
+
+    # Clean table with GPT-4o, Llama-3.1-8B, Qwen2.5-72B, 500M, 32k, wraptable, tabular* passes
+    clean_models = tmp_path / "clean_models.tex"
+    clean_models.write_text(
+        r"""
+        \begin{wraptable}[10]{r}{0.45\textwidth}
+        \begin{tabular*}{0.9\textwidth}[t]{lcc}
+        GPT-4o & Llama-3.1-8B & \AccMain \\
+        Qwen2.5-72B & 500M & 32k \\
+        \end{tabular*}
+        \end{wraptable}
+        """,
+        encoding="utf-8",
+    )
+    res_clean = _run(
+        "tex-sync", "--tex-files", str(clean_models), "--strict-table-numbers", "--json"
+    )
+    assert res_clean.returncode == 0
+    assert json.loads(res_clean.stdout)["passed"] is True
+
+
+def test_f02_svg_check_compound_key_no_fallback_and_empty_svg_gate(tmp_path: Path):
+    metrics = tmp_path / "metrics.json"
+    metrics.write_text(
+        json.dumps({"s1": {"acc": 80.0}, "s2": {"acc": 90.0}}),
+        encoding="utf-8",
+    )
+
+    # Compound lookup works for exact match s2.acc
+    svg_ok = tmp_path / "compound_ok.svg"
+    svg_ok.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text data-series="s2" data-metric="acc">90.0</text>'
+        "</svg>",
+        encoding="utf-8",
+    )
+    res_ok = _run("svg-check", "--metrics", str(metrics), "--svg-files", str(svg_ok), "--json")
+    assert res_ok.returncode == 0
+
+    # s3.acc must NOT fall back to bare acc (even if value matches s1.acc)
+    svg_s3 = tmp_path / "compound_s3.svg"
+    svg_s3.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text data-series="s3" data-metric="acc">80.0</text>'
+        "</svg>",
+        encoding="utf-8",
+    )
+    res_s3 = _run("svg-check", "--metrics", str(metrics), "--svg-files", str(svg_s3), "--json")
+    assert res_s3.returncode == 1
+    assert json.loads(res_s3.stdout)["mismatches"][0]["reason"] == "unknown_metric"
+
+    # Ambiguous bare data-metric="acc" (without data-series) must NOT silently pick s1.acc
+    svg_bare = tmp_path / "bare_ambiguous.svg"
+    svg_bare.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text data-metric="acc">80.0</text>'
+        "</svg>",
+        encoding="utf-8",
+    )
+    res_bare = _run("svg-check", "--metrics", str(metrics), "--svg-files", str(svg_bare), "--json")
+    assert res_bare.returncode == 1
+    assert json.loads(res_bare.stdout)["mismatches"][0]["reason"] == "unknown_metric"
+
+    # Even with a single nested series, data-series="s3" data-metric="acc" must NOT fall back
+    single_metrics = tmp_path / "single_metrics.json"
+    single_metrics.write_text(json.dumps({"s1": {"acc": 80.0}}), encoding="utf-8")
+    res_single_s3 = _run(
+        "svg-check", "--metrics", str(single_metrics), "--svg-files", str(svg_s3), "--json"
+    )
+    assert res_single_s3.returncode == 1
+    assert json.loads(res_single_s3.stdout)["mismatches"][0]["reason"] == "unknown_metric"
+
+    # 0 annotated elements fails by default, passes with --allow-empty
+    svg_empty = tmp_path / "empty.svg"
+    svg_empty.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>2024</text></svg>',
+        encoding="utf-8",
+    )
+    res_empty_fail = _run(
+        "svg-check", "--metrics", str(metrics), "--svg-files", str(svg_empty), "--json"
+    )
+    assert res_empty_fail.returncode == 1
+    d_empty_fail = json.loads(res_empty_fail.stdout)
+    assert d_empty_fail["passed"] is False
+    assert d_empty_fail["checked_elements"] == 0
+    assert d_empty_fail["mismatches"][0]["reason"] == "no_annotated_elements"
+
+    res_empty_ok = _run(
+        "svg-check",
+        "--metrics",
+        str(metrics),
+        "--svg-files",
+        str(svg_empty),
+        "--allow-empty",
+        "--json",
+    )
+    assert res_empty_ok.returncode == 0
+    assert json.loads(res_empty_ok.stdout)["passed"] is True
+
+
+def test_f04_and_nonblocking_fixes(tmp_path: Path):
+    # 1. bib-check single-arg \cite{k_phd} {\em emphasis text} must not capture emphasis text
+    bib = tmp_path / "refs.bib"
+    bib.write_text(
+        "@phdthesis{k_phd, title={T}, author={A}, school={S}, year={2024}}\n"
+        "@article{a, title={A}, author={B}, journal={J}, year={2024}}\n"
+        "@article{b, title={B}, author={C}, journal={J}, year={2024}}\n",
+        encoding="utf-8",
+    )
+    tex_cite = tmp_path / "cite_em.tex"
+    tex_cite.write_text(
+        r"See \cite{k_phd} {\em emphasis text}, \cite{a, b}, and \citep[pre][post]{a}.",
+        encoding="utf-8",
+    )
+    res_bib = _run("bib-check", "--bib", str(bib), "--tex-files", str(tex_cite), "--json")
+    assert res_bib.returncode == 0
+    assert json.loads(res_bib.stdout)["missing_keys"] == []
+
+    # 2. Numeric boundaries: 85x3 & \vspace{12.5pt} exempted; 85%, 85\%, (85) caught
+    tex_units = tmp_path / "units.tex"
+    tex_units.write_text(r"Grid 85x3 and \vspace{12.5pt} are layout/dims.", encoding="utf-8")
+    assert (
+        _run("tex-sync", "--tex-files", str(tex_units), "--withdrawn-numbers", "85", "--json").returncode
+        == 0
+    )
+
+    for leak_text in ("Score is 85%.", r"Score is 85\%.", "Score is (85).", "Score is 85.3."):
+        p_leak = tmp_path / "leak_num.tex"
+        p_leak.write_text(leak_text, encoding="utf-8")
+        expected_tok = "85.3" if "85.3" in leak_text else "85"
+        res_num = _run(
+            "tex-sync", "--tex-files", str(p_leak), "--withdrawn-numbers", expected_tok, "--json"
+        )
+        assert res_num.returncode == 1
+
+    explore_units = tmp_path / "explore_units.tex"
+    explore_units.write_text(r"\vspace{12.5pt} and 12.5em should be ignored.", encoding="utf-8")
+    frozen_units = tmp_path / "frozen_units.tex"
+    frozen_units.write_text("Value is 12.5 here.\n", encoding="utf-8")
+    assert (
+        _run(
+            "claim-hygiene",
+            "--exploration-firewall",
+            "--explore-files",
+            str(explore_units),
+            "--frozen-files",
+            str(frozen_units),
+            "--json",
+        ).returncode
+        == 0
+    )
+
+    # 3. Case-insensitive blacklist: Pending, todo, tbd
+    for word in ("Pending", "todo", "tbd"):
+        p_bl = tmp_path / f"bl_{word}.tex"
+        p_bl.write_text(f"Status: {word}.\n", encoding="utf-8")
+        res_bl = _run("tex-sync", "--tex-files", str(p_bl), "--json")
+        assert res_bl.returncode == 1
+        assert any(v["rule"] == "blacklist" for v in json.loads(res_bl.stdout)["violations"])
+
+    # 4. English exploratory negation ("no longer exploratory", "not exploratory")
+    for neg_sent in (
+        "This is no longer exploratory for {{result:pilot_acc}}.",
+        "The finding {{result:pilot_acc}} is not exploratory.",
+    ):
+        p_neg = tmp_path / "neg_exp.md"
+        p_neg.write_text(neg_sent + "\n", encoding="utf-8")
+        res_neg = _run(
+            "claim-hygiene",
+            "--check-exploratory-labels",
+            "--draft-files",
+            str(p_neg),
+            "--keys",
+            "pilot_acc",
+            "--json",
+        )
+        assert res_neg.returncode == 1
+        assert json.loads(res_neg.stdout)["violations"][0]["rule"] == "exploratory_negated"
+
+    # 5. Negated primary-result phrases in exploratory sentences must NOT false-flag
+    p_neg_prim = tmp_path / "neg_prim.md"
+    p_neg_prim.write_text(
+        "我们将 {{result:pilot_acc}} 标为探索性，不纳入主结果。"
+        "In an exploratory check, {{result:sub_f1}} is not a primary result.\n",
+        encoding="utf-8",
+    )
+    res_neg_prim = _run(
+        "claim-hygiene",
+        "--check-exploratory-labels",
+        "--draft-files",
+        str(p_neg_prim),
+        "--keys",
+        "pilot_acc,sub_f1",
+        "--json",
+    )
+    assert res_neg_prim.returncode == 0
+    assert json.loads(res_neg_prim.stdout)["passed"] is True
+
+    # 6. Non-existent path-like --bib-text -> exit 2; raw string --bib-text still works
+    res_missing_bib = _run(
+        "claim-hygiene",
+        "--exploration-firewall",
+        "--explore-files",
+        str(explore_units),
+        "--frozen-files",
+        str(frozen_units),
+        "--bib-text",
+        str(tmp_path / "nonexistent.bib"),
+        "--json",
+    )
+    assert res_missing_bib.returncode == 2
+
+    res_raw_bib = _run(
+        "claim-hygiene",
+        "--exploration-firewall",
+        "--explore-files",
+        str(explore_units),
+        "--frozen-files",
+        str(frozen_units),
+        "--bib-text",
+        "Smith 2024 reported 12.34.",
+        "--json",
+    )
+    assert res_raw_bib.returncode == 0

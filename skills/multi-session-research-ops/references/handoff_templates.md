@@ -75,10 +75,14 @@ payload = {
         "text": (
             f"You are the Independent Blind Reviewer (评审会话) for {name}. "
             f"Coordinator conversation ID: {coord_id}. "
+            "Use Simplified Chinese in plain, accessible language (通俗直白的简体中文大白话, "
+            "reserving academic prose for final .tex writing). "
             "Enforce @skill:experiment-redline-audit and LLM-research rules: "
             "delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, "
-            "file:line diffs, and small-N smokes; maintain reviews/ ledgers; issue written "
-            f"GO_SMOKE / GO_FULL or STOP & FIX gates via send_message to {coord_id}. "
+            "file:line diffs, and small-N smokes; be the sole writer of reviews/*.md ledgers; "
+            "issue written GO_PLAN / GO_SMOKE / GO_FULL / GO_CLOSEOUT / CONDITIONAL / STOP & FIX "
+            "gates using template (e) (4-question substantive sign-off + Scope Lock) and "
+            f"2-round deadlock template (f) (《分歧对照单》) via send_message to {coord_id}. "
             "In waiting mode while Coordinator executes GPU gates, archive non-blocking doc "
             "closeout reports locally and withhold sending until blocking gates clear. "
             "Never edit implementation code directly. Acknowledge readiness to Coordinator now."
@@ -116,15 +120,21 @@ payload = {
         "text": (
             f"You are the Remote GPU Experiment Runner (实验会话) for {name}. "
             f"Coordinator conversation ID: {coord_id}. "
-            "Keep your main context focused on GPU keep-alive crons, message routing, "
-            "and verified summaries, delegating concrete remote sync, 0-GPU pre-sync, "
+            "Report in Simplified Chinese using plain, accessible language (通俗直白的简体中文大白话) "
+            "until final .tex writing. Keep your main context focused on GPU keep-alive crons, "
+            "message routing, and verified summaries, delegating concrete remote sync, "
+            "0-GPU Pre-Sync, Safe Review-Window GPU Prep (评审等待期防显卡空转), "
             "smoke/full runs, and result pulls/checks via invoke_subagent. Follow "
             "@skill:colab-gpu-experiment-ops for GPU provisioning/keep-alive, pinned "
             "commit SHA sync (git pull --ff-only or git archive parity sync), smoke-first "
-            "+ atomic .jsonl (--resume) execution, and strict HOLD obedience. Never launch "
-            "GPU training/eval without Coordinator written Go after Blind Reviewer sign-off, "
-            "and never resume over STOP & FIX tainted artifacts. Acknowledge readiness "
-            f"(currently HOLD) to Coordinator via send_message to {coord_id}."
+            "+ atomic .jsonl (--resume) execution, and strict HOLD obedience. While pending "
+            "branches await review on HOLD, only run isolated Safe Review-Window GPU Prep "
+            "(cache warmup, dummy VRAM/KV-cache probes, or already-GO-locked frozen work in "
+            "a separate frozen-SHA directory; never Holdout or pending evals) and preempt on "
+            "GO_SMOKE / GO_FULL. Never launch pending-branch Smoke/Full without Coordinator "
+            "written Go after Blind Reviewer sign-off, and never resume over STOP & FIX "
+            "tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via "
+            f"send_message to {coord_id}."
         )
     }],
 }
@@ -176,10 +186,10 @@ Return:
 ## (b) Reviewer `commit SHA` Submission (`send_message` -> `<reviewer_session_id>`)
 
 ```text
-[GATE AUDIT REQUEST] Stage <1|3> — Commit `<commit_sha>` on `<branch>`
+[GATE AUDIT REQUEST] Stage <0_PLAN|1_CODE|3_SMOKE|4_CLOSEOUT> — Commit/Doc `<commit_sha_or_doc>` on `<branch>`
 
 Target Protocol / Review Item: `<docs/...>` / `<reviews/...>`
-Pinned Commit SHA: `<commit_sha>` (pushed to `origin/<branch>`)
+Pinned Commit SHA: `<commit_sha>` (pushed to `origin/<branch>`; or `N/A` for Stage-0 `GO_PLAN`)
 
 Changed `file:line` Map:
 - `<path/to/code.py>:<Lstart>-<Lend>` — <what changed and why>
@@ -193,8 +203,11 @@ Post-Edit 0-GPU Verified Checks:
 - `content_manifest.set_sha256`: `<sha256_or_prefix>`
 
 Requested Decision:
-- Please audit `<commit_sha>` directly against code & outputs and reply with
-  written sign-off (`GO_SMOKE` / `GO_FULL`) or `STOP & FIX`.
+- Please audit `<commit_sha_or_doc>` directly against code & outputs in plain, accessible
+  Simplified Chinese (通俗直白的简体中文大白话) and reply using template `(e)` (4-question
+  substantive sign-off `Q1`–`Q4` + Scope Lock) with written verdict
+  (`GO_PLAN` / `GO_SMOKE` / `GO_FULL` / `GO_CLOSEOUT` / `CONDITIONAL`) or `STOP & FIX`
+  (or template `(f)` `《分歧对照单》` if a 2-round deadlock triggers).
 ```
 
 ---
@@ -227,7 +240,7 @@ Delegate via `invoke_subagent`:
    - Allowed safe GPU tasks:
      (a) Model & tokenizer cache warmup (download weights/tokenizers into local cache);
      (b) Real VRAM / KV-cache / chat-template / throughput hardware probe on synthetic or public dummy inputs (verify peak `<= 0.88 * VRAM` and OOM batch-halving fallback);
-     (c) Already-`GO`-locked, frozen decoupled upstream baseline or mapper fit (`<frozen_baseline_cmd_or_none>`, sharing zero code/input/output-dir dependency with the pending branch).
+     (c) Already-`GO`-locked, frozen decoupled upstream baseline or mapper fit (`<frozen_baseline_cmd_or_none>`, sharing zero code/input/output-dir dependency with the pending branch): MUST execute in a **separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced in Step 2 to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
    - Hard prohibitions:
      - NEVER run the pending/unapproved branch's Smoke or Full Eval;
      - NEVER touch Holdout splits (avoid `HOLDOUT_CONTAMINATION`);
@@ -265,15 +278,17 @@ Report exact persisted paths, per-arm counts, truncation rates, and verified sum
 ## (d) Compute-Priority Escalation Note (`send_message` -> `<reviewer_session_id>`)
 
 ```text
-[COMPUTE-PRIORITY ESCALATION] GPU Executor `<gpu_session_id>` is provisioned and idle on HOLD.
+[COMPUTE-PRIORITY ESCALATION] GPU Executor `<gpu_session_id>` is provisioned; pending branch is on `HOLD`.
 
-Blocking Item: Stage <1|3> sign-off for `<commit_sha>` (`<smoke_or_code_gate>`).
-0-GPU Pre-Sync Status: `HEAD == <commit_sha>` verified; remote `pytest` & manifest checks passed.
+Blocking Item: Stage <1_CODE|3_SMOKE> sign-off for `<commit_sha>` (`GO_SMOKE` / `GO_FULL`).
+0-GPU Pre-Sync & Safe Prep Status: `HEAD == <commit_sha>` verified; remote `pytest` & manifest checks passed; Safe Review-Window GPU Prep (`评审等待期防显卡空转`: `<cache_warmup / dummy_probe / isolated_frozen_baseline / none>`) active or exhausted (releasing temporary `40GB` A100 fallback on long wait).
 
 Request:
-- Please prioritize auditing the blocking `<commit_sha>` gate ahead of parallel
-  non-blocking historical/documentation audits so provisioned compute does not
-  sit idle while maintaining full `LLM-research` redline verification.
+- Please prioritize auditing the blocking `<commit_sha>` gate using template `(e)`
+  (`GO_SMOKE` / `GO_FULL` / `CONDITIONAL` / `STOP & FIX`, in plain Simplified Chinese)
+  ahead of parallel non-blocking historical/documentation audits so provisioned compute
+  can transition immediately to the `P0` mainline run while maintaining full
+  `LLM-research` redline verification.
 ```
 
 ---

@@ -97,7 +97,7 @@ Operate two Colab accounts cleanly without clobbering session state:
    - **Allowed safe prep** (strictly isolated from pending code, tainted `STOP & FIX` dirs, and Holdout splits):
      1. Warm model weights and tokenizers into local cache;
      2. Run real VRAM / KV-cache / chat-template / throughput probes on synthetic/public dummy inputs (verifying `<= 0.88 * VRAM` and OOM batch-halving fallback);
-     3. Run **already-frozen, `GO`-locked** decoupled baselines or upstream assets with separate output directories.
+     3. Run **already-frozen, `GO`-locked** decoupled baselines or upstream assets with separate output directories—and **MUST execute inside a separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
    - **Preemption & Fallback Release**: Never touch Holdout splits or unapproved branch evals during review wait; once `GO_SMOKE` / `GO_FULL` lands, finish/pause the current atomic batch cleanly and immediately switch to the `P0` mainline run. If no safe prep exists during a long wait, stop temporary fallback cards (e.g., `40GB` A100) to avoid burning CU.
 
 ## 4. Keep-Alive, 24h Pre-Reclaim Backup & Session Handoff

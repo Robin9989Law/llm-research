@@ -4,12 +4,12 @@
   <p><strong>把“防泄题、防假阳、防空转、防口嗨”落到确定性程序上的轻量科研防坑工具包</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v0.12.1-2563eb?style=flat-square" alt="version v0.12.1" />
+    <img src="https://img.shields.io/badge/version-v0.13.0-2563eb?style=flat-square" alt="version v0.13.0" />
     <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
     <img src="https://img.shields.io/badge/rules-4.3_KB_slim-0d9488?style=flat-square" alt="4.3 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-131_passed-15803d?style=flat-square" alt="131 passed" />
+    <img src="https://img.shields.io/badge/tests-143_passed-15803d?style=flat-square" alt="143 passed" />
   </p>
 
   <p>
@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> **轻量高信噪设计（`v0.12.1`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `4,360 B`（`~4.3 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
+> **轻量高信噪设计（`v0.13.0`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `4,360 B`（`~4.3 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
 ---
 
@@ -121,8 +121,8 @@ flowchart LR
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`1,483 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话”。
-- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.12.1` 瘦身版 `4,360 B` / `~4.3 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `55.6%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
-- **全仓单测（12 个测试模块，131 项用例）**：
+- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.0` 瘦身版 `4,360 B` / `~4.3 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `55.6%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
+- **全仓单测（13 个测试模块，143 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```
@@ -139,7 +139,18 @@ cd llm-research
 bash ./scripts/install.sh
 ```
 
-`install.sh` 会自动完成：`① 同步插件至 ~/.gemini/config/plugins/llm-research` → `② 备份并更新 ~/.gemini/config/rules/epistemic-discipline.md` → `③ 运行 agy plugin validate --strict 严格校验`。根目录 [hooks.json](hooks.json) 亦会在会话启动时自动检测并补齐缺失的全局规则。
+`install.sh` 会自动完成：`① 同步插件至 ~/.gemini/config/plugins/llm-research` → `② 备份并更新 ~/.gemini/config/rules/epistemic-discipline.md` → `③ 写入安装元数据并运行 agy plugin validate --strict 严格校验`。根目录 [hooks.json](hooks.json) 亦会在会话启动时自动补齐缺失的全局规则，并**无阻塞后台检测 `main` 分支新提交**（3600s 周期 / 300s 防抖，不拖慢启动；设 `LLM_RESEARCH_UPDATE_CHECK=0` 可关闭）。
+
+- **检测到更新后一键安全升级**（经用户确认后执行，绝不静默覆盖；若目标为软链或 `.git` 开发目录则安全拒绝并提示手动 `git pull`）：
+  ```bash
+  # 先在临时目录拉取 main 并执行 agy plugin validate --strict，校验通过后再原子同步与备份全局规则
+  python3 ~/.gemini/config/plugins/llm-research/scripts/update_plugin.py --apply
+
+  # 其他常用子命令：查看状态 / 立即联网检查 / 忽略当前远端提交提示
+  python3 ~/.gemini/config/plugins/llm-research/scripts/update_plugin.py --status
+  python3 ~/.gemini/config/plugins/llm-research/scripts/update_plugin.py --check
+  python3 ~/.gemini/config/plugins/llm-research/scripts/update_plugin.py --dismiss
+  ```
 
 > [!TIP]
 > - **升级后热刷新看板**：若在已打开的 Antigravity 窗口中升级本插件，请在 **MCP Servers** 设置页刷新重连 `llm-research_dashboard`。
@@ -194,7 +205,7 @@ python3 ~/.gemini/config/plugins/llm-research/skills/mock-review-and-rebuttal/sc
 ### 第三步：已经在跑半路的老项目怎么无痛接入？
 
 如果你的项目已经运行到一半（根目录散着 `src/`、`tests/`、`scripts/`、`experiments/`、`outputs/`、`reviews/`），**千万不要在三会话并发跑卡中途强行大规模搬文件夹**：
-1. **保持原有目录继续跑**：`v0.12.1` 不设强制目录检查，现有目录不会报错打断你；
+1. **保持原有目录继续跑**：`v0.13.0` 不设强制目录检查，现有目录不会报错打断你；
 2. **只先立住两根地基**：① 把真正的盲测评估登记到 `.research/holdout_access.jsonl`；② 坚持盲审写 `reviews/*.md`（只读）、整改回复另写 `*_response.md`；
 3. **等闲置窗口期再参考整理**：需要规整文件夹或开新仓库时，按需对照 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) 整理即可。
 

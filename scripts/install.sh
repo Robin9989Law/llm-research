@@ -27,6 +27,7 @@ if ! [ "${REPO_ROOT}" -ef "${PLUGIN_DST}" ]; then
     --exclude='*.pyd' \
     --exclude='.pytest_cache' \
     --exclude='.DS_Store' \
+    --exclude='.install-meta.json' \
     "${REPO_ROOT}/" "${PLUGIN_DST}/"
   echo "Installed plugin to ${PLUGIN_DST}"
   echo "Tip: If updating an active session, refresh 'llm-research_dashboard' in Antigravity's MCP Servers settings."
@@ -47,6 +48,15 @@ if [ -e "${RULE_DST}" ] || [ -L "${RULE_DST}" ]; then
 else
   cp "${RULE_SRC}" "${RULE_DST}"
   echo "Installed global rule to ${RULE_DST}"
+fi
+
+UPDATE_SCRIPT="${SCRIPT_DIR}/update_plugin.py"
+if [ -f "${UPDATE_SCRIPT}" ] && command -v python3 >/dev/null 2>&1; then
+  python3 "${UPDATE_SCRIPT}" \
+    --write-install-meta \
+    --source-root "${REPO_ROOT}" \
+    --plugin-dst "${PLUGIN_DST}" \
+    --gemini-home "${GEMINI_HOME}"
 fi
 
 if command -v agy >/dev/null 2>&1; then

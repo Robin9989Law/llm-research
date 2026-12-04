@@ -20,6 +20,7 @@ description: >-
    - **独立盲审会话（`评审会话`）**：使用 `"model": "gemini-4-neon-high"`（**Neon High**）；负责对抗式 `LLM-research` 审查、维护 `reviews/` 台账以及签发 `STOP & FIX` / `GO` 门禁（主窗口极轻，每个交付物必须新派 `1` 个全新零先验只读 `invoke_subagent` 评审，严禁复用旧子智能体或主窗亲自读码跑测）。
    - **远程 GPU 执行会话（`实验会话`）**：使用 `"model": "gemini-4-hydrogen-high"`（**Hydrogen High**）；负责显卡申请与保活（`@skill:colab-gpu-experiment-ops`）、干净 `commit SHA` 同步、先冒烟后全量与原子 `.jsonl` 续跑，并严格服从 `HOLD` 指令。
 4. **沙盒重放规则**：若终端沙盒拦截本地回环请求（出现连接被拒、`"Port ... not allowed for HTTP"` 或 HTTP 403），仅针对该 `curl` 命令在沙盒外重跑一次。
+5. **新开/单换会话必立即归档老会话（硬性红线）**：遵循 `@skill:conversations` API，**凡开启新会话（无论主控、独立盲审还是 GPU 执行窗口，单换或全换皆同），只要新会话已 `CreateConversation` 启动并确认接管（且老窗口已空闲/收口），必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应全部已退役老会话**（严禁把退役老对话继续留在活跃列表，也严禁使用 `DeleteConversation` 删除转录）。
 
 ### 一键更换全部新会话接力协议（用户指令：`"更换所有会话"` / `"全部换新会话"`）
 
@@ -28,8 +29,8 @@ description: >-
 1. **识别现存会话（`ListConversations`）**：调用 `ListConversations`（规则同上），自动盘点当前项目现存未归档窗口，区分**待退役旧三会话**与用户**已手动新开（或需自动 `CreateConversation` 新建）的同行窗口**（评审必须为 `gemini-4-neon-high`；GPU 执行为 `gemini-4-hydrogen-high`），绝不重复拉起多余标签页。
 2. **只读子智能体提取锚点（保主控极轻）**：仅派发 `1` 个只读 `invoke_subagent` 提取当前工程最新 `commit SHA`、最近 `reviews/*.md` 裁决、`.research/`（`holdout_access.jsonl`、`precompute_manifest.json`、`anomaly_log.md`）以及旧三会话末尾进度与仍在跑的定时/GPU 任务清单，浓缩为模板 `(h)` 锚点交接单回传主控。
 3. **绑定并唤醒新同行（`CreateConversation` / `send_message`）**：把本主控窗口标注为新协调枢纽；若目标新评审/新 GPU 窗口尚未建立则按 `## 0.` 模板拉起，若已存在则直接用 `send_message` 发送模板 `(i)` 的岗位激活＋锚点交接单（锁定本主控 `$ANTIGRAVITY_CONVERSATION_ID`、重申 `reviews/*.md` 只读隔离及当前 `HOLD` / 已批范围）。
-4. **“先新后旧”平滑移交 GPU 保活**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知，提醒/协助用户停掉旧定时任务，并可通过 `UpdateConversation`（`"archived": true`）归档退役旧同行窗口，严防保活真空或双控抢卡撞车。
-5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”向用户汇报新三会话 ID 对照表、当前远端显卡与门禁状态，以及可安全关闭/归档的旧会话 ID 列表。
+4. **“先新后旧”平滑移交 GPU 保活与强制归档**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知，提醒/协助用户停掉旧定时任务，并**必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应全部已退役老会话**（单换或全换皆同；严禁把退役老对话继续留在活跃列表，也严禁使用 `DeleteConversation` 删除转录），严防保活真空或双控抢卡撞车。
+5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”向用户汇报新三会话 ID 对照表、当前远端显卡与门禁状态，以及**已通过 `UpdateConversation`（`"archived": true`）完成归档**的退役旧会话 ID 清单。
 
 ## 1. 角色分工、产物只读保护与工作语言
 
@@ -138,4 +139,4 @@ description: >-
    - **轻审车道（省前审）**：边界明确的小补丁或局部修 Bug，跳过 Stage-0 方案锁，改完跑通 `0-compute` 验证后直接送复核；
    - **全套双盲（必走全门禁）**：核心架构、防泄露、GPU 烧钱主跑与统计口径改动，必须走完 Stage-0 `GO_PLAN` 与全套门禁终审。
 2. **动笔前 3 秒先摸真源码参数**：出方案或派活前，先实读目标函数签名、配置字段与真实报错行号，从源头压掉因猜错参数引发的 `REVISE_PLAN` 返工轮。
-3. **三窗只管收发裁决 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控、独立盲审与实验三大主窗口严守轻量化收发与决策，代码排查、改动、核查与跑测一律 `invoke_subagent` 下沉子智能体（盲审每个交付物必新派零先验只读 `invoke_subagent`，严禁复用旧子智能体）；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。
+3. **三窗只管收发裁决 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控、独立盲审与实验三大主窗口严守轻量化收发与决策，代码排查、改动、核查与跑测一律 `invoke_subagent` 下沉子智能体（盲审每个交付物必新派零先验只读 `invoke_subagent`，严禁复用旧子智能体）；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力（开启新会话并确认接管后，必立即调用 `UpdateConversation` 设置 `"archived": true` 归档老会话，禁留未归档旧会话、禁 `DeleteConversation`）。

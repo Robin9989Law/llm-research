@@ -85,4 +85,4 @@ description: >-
 
 1. **强制 25 分钟保活巡检**：接管或新开 Colab 运行时后，立即建一个 `*/25 * * * *` `IsDaemon=true` 定时任务做约 2 秒轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` 矩阵乘 + 检查日志与进程，自动拉回新产出的 `summary*.json` 与 `per_item*.jsonl`）。全部结果本地校验落盘后停卡并 `manage_task(Action="kill")` 取消守护任务。
 2. **24 小时防回收提前备份**：在接近 24 小时强制回收前或换卡前，提前拉回所有 `per_item*.jsonl`、`raw_generations.jsonl`、`summary*.json`、拟合好的 `*.pt` / LoRA 权重包及代码快照（`/tmp/*_sync.tar.gz`）。
-3. **无损跨会话交接**：上下文变重时，在 `scratch/` 写清完整交接单（含在线显卡、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单），用 `CreateConversation`（GPU 会话用 `"model": "gemini-4-hydrogen-high"`）起新会话接管保活与首轮探针，通过 `send_message` 通知同行/盲审会话，确认接替会话 `RUN_STATE_RUNNING` 且新守护任务已生效后，再停掉旧定时任务并归档旧会话。
+3. **无损跨会话交接**：上下文变重时，在 `scratch/` 写清完整交接单（含在线显卡、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单），用 `CreateConversation`（GPU 会话用 `"model": "gemini-4-hydrogen-high"`）起新会话接管保活与首轮探针，通过 `send_message` 通知同行/盲审会话，确认接替会话 `RUN_STATE_RUNNING` 且新守护任务已生效后，再停掉旧定时任务，并**必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应老会话**（严禁留存未归档老会话，也严禁调用 `DeleteConversation`）。

@@ -15,6 +15,7 @@ HANDOFF_PATH = (
     / "handoff_templates.md"
 )
 COLAB_SKILL_PATH = REPO_ROOT / "skills" / "colab-gpu-experiment-ops" / "SKILL.md"
+RULES_PATH = REPO_ROOT / "rules" / "AGENTS.md"
 
 
 def _extract_section(text: str, heading_prefix: str) -> str:
@@ -282,3 +283,49 @@ def test_blind_reviewer_strict_fresh_subagent_delegation_and_notes():
     for sec_name, sec in (("(0)", sec_0), ("(i)", sec_i)):
         assert "MANDATORILY delegate" in sec, sec_name
         assert "if helpful" not in sec.lower(), sec_name
+
+
+def test_mandatory_archive_on_new_session_across_skill_templates_and_rules():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    rules_text = RULES_PATH.read_text(encoding="utf-8")
+
+    # SKILL.md budgets & mandatory archive rule (no soft/optional wording)
+    lines = skill_text.splitlines()
+    assert len(lines) <= 180, f"multi-session SKILL.md exceeded 180 lines: {len(lines)}"
+    fm_match = re.match(r"^---\n(.*?)\n---", skill_text, flags=re.DOTALL)
+    assert fm_match is not None
+    desc_match = re.search(r"description:\s*>-\s*\n((?:\s+.*\n?)+)", fm_match.group(1))
+    assert desc_match is not None
+    desc = " ".join(line.strip() for line in desc_match.group(1).splitlines())
+    assert len(desc) <= 150, f"description exceeded 150 chars: {len(desc)}"
+
+    assert "必须立即调用 `UpdateConversation` 设置 `\"archived\": true`" in skill_text
+    assert "严禁把退役老对话继续留在活跃列表" in skill_text
+    assert "DeleteConversation" in skill_text
+    assert "可通过 `UpdateConversation`" not in skill_text
+    assert "可安全关闭/归档" not in skill_text
+
+    # handoff_templates.md (0) & (i) mandatory archive blocks
+    sec_0 = _extract_section(handoff_text, "(0)")
+    sec_i = _extract_section(handoff_text, "(i)")
+    for sec_name, sec in (("(0)", sec_0), ("(i)", sec_i)):
+        assert "[MANDATORY ARCHIVE ON NEW SESSION]" in sec, sec_name
+        assert "UpdateConversation" in sec, sec_name
+        assert '"archived": true' in sec, sec_name
+        assert "DeleteConversation" in sec, sec_name
+    assert "NEVER leave retired sessions unarchived" in sec_i
+    assert "NEVER call `DeleteConversation`" in sec_i
+
+    # colab-gpu-experiment-ops/SKILL.md alignment
+    assert "UpdateConversation" in colab_text and '"archived": true' in colab_text
+    assert "DeleteConversation" in colab_text
+    assert "归档对应老会话" in colab_text
+
+    # rules/AGENTS.md permanent rule
+    assert "UpdateConversation" in rules_text
+    assert '"archived": true' in rules_text
+    assert "归档老会话" in rules_text
+    assert "禁留未归档旧会话" in rules_text
+    assert "DeleteConversation" in rules_text

@@ -17,6 +17,14 @@ project (`$ANTIGRAVITY_PROJECT_ID` is non-empty), include
 sandbox blocks `http://$ANTIGRAVITY_LS_ADDRESS`, rerun only the `curl` call
 outside the sandbox.
 
+**[MANDATORY ARCHIVE ON NEW SESSION]**: Whenever spinning up or switching to a
+new session via `CreateConversation` (single-window replacement or full
+rotation across Coordinator / Blind Reviewer / GPU Runner), once the new session
+confirms takeover and the retired old window is idle/closed out, you MUST
+immediately call `UpdateConversation` with `"archived": true` on every retired
+old session (per `@skill:conversations`). Leaving retired sessions unarchived
+in the active list or calling `DeleteConversation` is strictly forbidden.
+
 ### Step 1–2: Check Existing Peers & Optional Main-Window Tagging
 
 ```bash
@@ -440,11 +448,11 @@ Next Action / Gate: <local_closeout | post_fix_review | Stage_N_gate>
 
 ## (i) 全会话平滑换窗接力模板 (Session Rotation Handoff)
 
-用于用户在新主控窗口发出 `"更换所有会话"` 时，派只读子智能体收敛交接锚点并向新盲审/新 GPU 执行会话发送接管指令（仅使用 ```` ```text ```` 代码块，严守 `bash`/`python` 围栏计数不变量）：
+用于用户在新主控窗口发出 `"更换所有会话"` 时，派只读子智能体收敛交接锚点并向新盲审/新 GPU 执行会话发送接管指令（仅使用 ```` ```text ```` 代码块，严守 `bash`/`python` 围栏计数不变量）；**[MANDATORY ARCHIVE ON NEW SESSION]**：凡开启新会话并确认接管（且老窗口已空闲/收口），必须立即对每个已退役老会话调用 `UpdateConversation` 设置 `"archived": true`（禁止跳过归档、禁止 `DeleteConversation`）：
 
 ```text
 [SESSION ROTATION HANDOFF] Project: `<project_name>` | New Coordinator: `<new_coord_id>`
-Retired Legacy Sessions (待接管确认后归档):
+[MANDATORY ARCHIVE ON NEW SESSION] Retired Legacy Sessions (新会话接管且老窗口空闲/收口后，必须立即对以下每个退役老会话调用 UpdateConversation 设置 "archived": true；禁止留存未归档旧会话、禁止 DeleteConversation):
 - Old Coordinator: `<old_coord_id>`
 - Old Blind Reviewer: `<old_reviewer_id>`
 - Old GPU Runner: `<old_gpu_id>`
@@ -458,4 +466,5 @@ Verified State Anchor (by read-only subagent):
 Target Role Directive:
 - [To New Blind Reviewer (`gemini-4-neon-high`)]: Keep main window strictly lightweight — MANDATORILY delegate file reading, `git diff` checks, and `pytest`/auditor runs to read-only `invoke_subagent`(s) (NEVER perform inline multi-file sweeps or test runs in main window). For EVERY deliverable, spawn a fresh zero-prior read-only `invoke_subagent` (never reuse prior subagent history and never inspect code/run tests inline in the main reviewer window — otherwise NOT blind review); continue sole ownership of `reviews/*.md` & plain Simplified Chinese (`通俗直白的简体中文大白话`) + 4-question template (e) back to `<new_coord_id>`.
 - [To New GPU Runner (`gemini-4-hydrogen-high`)]: Keep main context light (`invoke_subagent` for sync/checks); FIRST verify running remote job & register `*/25` keepalive, THEN ack `<new_coord_id>` so legacy crons in `<old_gpu_id>` can be safely retired. Keep pending branches on `HOLD`.
+- [MANDATORY ARCHIVE ON NEW SESSION — Coordinator Hard Rule]: Immediately after new peer(s)/coordinator confirm takeover and retired window(s) are idle/closed out (for either single-window swap or full rotation), call `UpdateConversation` with `"archived": true` on EVERY retired old session ID above. NEVER leave retired sessions unarchived in the active list, and NEVER call `DeleteConversation`.
 ```

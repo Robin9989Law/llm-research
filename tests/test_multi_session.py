@@ -152,6 +152,10 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
         assert field in skill_text
     assert "user_quote" in skill_text
+    # Main Coordinator stays lightweight (message routing/scheduling; real work delegated to subagents)
+    assert "保持主上下文极轻" in skill_text
+    assert "专职收发 `send_message`" in skill_text
+    assert "严禁在主上下文直接干重活" in skill_text
     assert "scope_locked" in skill_text
     assert "required_claim_disclosure" in skill_text
     assert "继续推进" in skill_text and "尽快" in skill_text

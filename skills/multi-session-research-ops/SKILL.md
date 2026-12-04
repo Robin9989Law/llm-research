@@ -15,7 +15,7 @@ description: >-
 启动新科研项目时，将当前主窗口设为主控会话，并通过 `ConversationService`（`http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/<Method>`，携带请求头 `x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN`、`Content-Type: application/json`、`Connect-Protocol-Version: 1`）拉起两个独立同行会话：
 
 1. **先查重再去创建（`ListConversations`）**：在创建同行会话前，当 `$ANTIGRAVITY_PROJECT_ID` 非空时携带 `"projectId": "$ANTIGRAVITY_PROJECT_ID"` 调用 `ListConversations`（独立窗口不传 `projectId`；固定传 `"includeArchived": false`），避免恢复项目时重复拉起评审或实验标签页。
-2. **锁定主控窗口（`$ANTIGRAVITY_CONVERSATION_ID`）**：立即将当前主窗口定为 **主控与执行编排枢纽**（负责用户答疑、`send_message` 消息路由、`invoke_subagent` 编码派活），默认使用 **Hydrogen High**（`gemini-4-hydrogen-high`；若当前处于其他模型，开跑前提示用户在界面右上角切回该模型）。可选通过 `UpdateConversation` 设置 `title` 与 `tags` 便于识别。
+2. **锁定主控窗口（`$ANTIGRAVITY_CONVERSATION_ID`）**：立即将当前主窗口定为 **轻量化消息收发与总调度枢纽**（专职收发 `send_message`、跟踪门禁、通过 `invoke_subagent` 派发干活子智能体并向用户大白话答疑，禁止在主上下文亲自承接重型读写排查），默认使用 **Hydrogen High**（`gemini-4-hydrogen-high`；若当前处于其他模型，开跑前提示用户在界面右上角切回该模型）。可选通过 `UpdateConversation` 设置 `title` 与 `tags` 便于识别。
 3. **拉起两个同行会话（`CreateConversation`）**：调用 `CreateConversation`，传入 `"projectId": "$ANTIGRAVITY_PROJECT_ID"`（非空时）、`title`、`model`、`tags` 及包含主控 `$ANTIGRAVITY_CONVERSATION_ID` 的初始 `prompt`（`[{"text": "..."}]`），并记下返回的两个 `conversation.id`：
    - **独立盲审会话（`评审会话`）**：使用 `"model": "gemini-4-neon-high"`（**Neon High**）；负责对抗式 `LLM-research` 审查、维护 `reviews/` 台账以及签发 `STOP & FIX` / `GO` 门禁。
    - **远程 GPU 执行会话（`实验会话`）**：使用 `"model": "gemini-4-hydrogen-high"`（**Hydrogen High**）；负责显卡申请与保活（`@skill:colab-gpu-experiment-ops`）、干净 `commit SHA` 同步、先冒烟后全量与原子 `.jsonl` 续跑，并严格服从 `HOLD` 指令。
@@ -28,7 +28,7 @@ description: >-
 
 | 角色 | 职责范围与可用工具 | 严禁红线 |
 | :--- | :--- | :--- |
-| **主控会话**（主窗口） | 负责 `send_message` 消息路由、跟踪门禁状态、执行优先级调度、汇总实测结果与用户答疑 | 严禁在主上下文直接手写非琐碎业务代码（须派编码子智能体）；严禁自审签发门禁；严禁编造未实测指标；严禁编辑 `reviews/*.md`（回复仅写 `*_response.md`） |
+| **主控会话**（主窗口） | 保持主上下文极轻：专职收发 `send_message`、跟踪门禁、通过 `invoke_subagent` 派发检索/编码/验证子智能体、汇总结论与用户答疑 | 严禁在主上下文直接干重活（代码/文献检索、多文件读写排查、多轮本地测试及编码修改一律派子智能体，主控仅作极轻量确认）；严禁自审签发门禁；严禁编造未实测指标；严禁编辑 `reviews/*.md`（回复仅写 `*_response.md`） |
 | **编码子智能体**（`invoke_subagent`） | 负责落地代码修复、编写对抗式 `RED->GREEN` 单测、跑本地 CPU 检查（`pytest`、`--dry-run-scan-only`）与同步文档 | 严禁推送未验证的改动或直接触发远程 GPU 跑卡；严禁编辑 `reviews/*.md`（整改记录写到独立的 `*_response.md`） |
 | **独立盲审会话**（同行会话） | 通过 `invoke_subagent` 拉起零历史负担的 `LLM-research` 审计，核查方案、已推送 `commit SHA` 的改动、小样本冒烟与全量结果；是 `reviews/*.md` 的唯一写入方 | 严禁直接修改实现代码；严禁未经核验 `file:line` 与实测输出就轻信作者摘要 |
 | **远程 GPU 执行会话**（同行会话） | 保持主上下文轻量，只留 GPU 保活定时任务（`*/25`）、消息路由与结果汇总；具体同步、`0-GPU Pre-Sync`、冒烟/全量启动与结果回拉核验均通过 `invoke_subagent` 派发（经 `define_subagent` 定义，如 `gpu-experiment-runner`） | 未收到主控转发的书面签发前严禁启动训练或评测；严禁在 `STOP & FIX` 污染目录上直接续跑；严禁在主上下文直接跑多步重型操作 |
@@ -133,4 +133,4 @@ description: >-
    - **轻审车道（省前审）**：边界明确的小补丁或局部修 Bug，跳过 Stage-0 方案锁，改完跑通 `0-compute` 验证后直接送复核；
    - **全套双盲（必走全门禁）**：核心架构、防泄露、GPU 烧钱主跑与统计口径改动，必须走完 Stage-0 `GO_PLAN` 与全套门禁终审。
 2. **动笔前 3 秒先摸真源码参数**：出方案或派活前，先实读目标函数签名、配置字段与真实报错行号，从源头压掉因猜错参数引发的 `REVISE_PLAN` 返工轮。
-3. **只传锚点不抄全文 + 轻活轻模型 + 及时清窗**：跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。
+3. **主控只管收发调度 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控窗口严守轻量化收发与决策，代码排查、改动与跑测一律 `invoke_subagent` 下沉子智能体；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。

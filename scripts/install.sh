@@ -56,7 +56,8 @@ if [ -f "${UPDATE_SCRIPT}" ] && command -v python3 >/dev/null 2>&1; then
     --write-install-meta \
     --source-root "${REPO_ROOT}" \
     --plugin-dst "${PLUGIN_DST}" \
-    --gemini-home "${GEMINI_HOME}"
+    --gemini-home "${GEMINI_HOME}" \
+    --branch "${LLM_RESEARCH_BRANCH:-main}"
 fi
 
 if command -v agy >/dev/null 2>&1; then

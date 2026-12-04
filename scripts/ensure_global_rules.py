@@ -29,7 +29,8 @@ def _resolve_plugin_root() -> Path:
         manifest_path = candidate / "plugin.json"
         if manifest_path.is_file():
             try:
-                if json.loads(manifest_path.read_text(encoding="utf-8")).get("name") == "llm-research":
+                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(manifest_data, dict) and manifest_data.get("name") == "llm-research":
                     return candidate
             except (OSError, json.JSONDecodeError, ValueError):
                 pass

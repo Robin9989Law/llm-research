@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import urllib.request
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterator
 
 try:
@@ -35,7 +36,13 @@ NETWORK_TIMEOUT_SEC = 8
 CLONE_TIMEOUT_SEC = 60
 ARCHIVE_TIMEOUT_SEC = 30
 VALIDATE_TIMEOUT_SEC = 30
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_FILES = 5000
+ARCHIVE_CHUNK_SIZE = 65536
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 SCP_SSH_RE = re.compile(r"^git@([^:]+):(.+)$")
 GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 REQUIRED_MANIFEST_FILES = (
@@ -150,6 +157,62 @@ def normalize_repo_url(raw_url: str | None) -> str:
         return url.rstrip("/")
 
     return url
+
+
+def _has_control_or_null(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def validate_repo_url(raw_url: str | None) -> str:
+    """Validate and normalize a repository URL, blocking option injection and unsafe schemes."""
+    if not isinstance(raw_url, str):
+        raise ValueError("Repository URL must be a string")
+    raw = raw_url.strip()
+    if not raw or raw.startswith("-") or _has_control_or_null(raw):
+        raise ValueError(f"Unsafe repository URL rejected: {raw_url!r}")
+
+    normalized = normalize_repo_url(raw)
+    if not normalized or normalized.startswith("-") or _has_control_or_null(normalized):
+        raise ValueError(f"Unsafe repository URL rejected: {raw_url!r}")
+
+    parsed = urllib.parse.urlparse(normalized)
+    scheme = parsed.scheme.lower()
+    if scheme in ("http", "https"):
+        if not parsed.netloc or parsed.netloc.startswith("-") or any(ch.isspace() for ch in normalized):
+            raise ValueError(f"Invalid HTTP(S) repository URL: {raw_url!r}")
+        return normalized
+    if scheme == "file":
+        if not parsed.path or parsed.path.startswith("-"):
+            raise ValueError(f"Invalid file:// repository URL: {raw_url!r}")
+        return normalized
+    if scheme == "":
+        first_seg = normalized.split("/", 1)[0]
+        if "::" in normalized or ":" in first_seg or not Path(normalized).exists():
+            raise ValueError(f"Invalid or nonexistent local repository path: {raw_url!r}")
+        return normalized
+
+    raise ValueError(f"Unsupported repository URL scheme: {parsed.scheme!r}")
+
+
+def validate_branch(branch: str | None) -> str:
+    """Validate a git branch name, rejecting option injection and dangerous ref sequences."""
+    if not isinstance(branch, str):
+        raise ValueError("Branch name must be a string")
+    cleaned = branch.strip()
+    if (
+        not cleaned
+        or cleaned == "@"
+        or cleaned.startswith(("-", "/"))
+        or cleaned.endswith(("/", ".", ".lock"))
+        or ".." in cleaned
+        or "@{" in cleaned
+        or "//" in cleaned
+        or "/." in cleaned
+        or _has_control_or_null(cleaned)
+        or not BRANCH_RE.fullmatch(cleaned)
+    ):
+        raise ValueError(f"Unsafe branch name rejected: {branch!r}")
+    return cleaned
 
 
 def extract_github_owner_repo(repo_url: str) -> tuple[str, str] | None:
@@ -297,11 +360,15 @@ def build_install_meta(
         or normalize_sha(os.environ.get("LLM_RESEARCH_INSTALL_COMMIT"))
         or get_git_head_commit(source_root)
     )
-    resolved_repo = (
-        normalize_repo_url(repo_url)
-        or normalize_repo_url(os.environ.get("LLM_RESEARCH_REPO_URL"))
+    raw_repo = (
+        repo_url
+        or os.environ.get("LLM_RESEARCH_REPO_URL")
         or get_git_origin_url(source_root)
-        or normalize_repo_url(str(manifest.get("repository") or ""))
+        or str(manifest.get("repository") or "")
+    )
+    resolved_repo = validate_repo_url(raw_repo) if str(raw_repo).strip() else ""
+    resolved_branch = validate_branch(
+        branch or os.environ.get("LLM_RESEARCH_BRANCH") or DEFAULT_BRANCH
     )
 
     if plugin_dst.is_symlink():
@@ -316,7 +383,7 @@ def build_install_meta(
         "installed_commit": resolved_commit,
         "installed_version": str(manifest.get("version") or "unknown"),
         "repo_url": resolved_repo,
-        "branch": branch or DEFAULT_BRANCH,
+        "branch": resolved_branch,
         "installed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "install_mode": install_mode,
         "plugin_dst": str(plugin_dst),
@@ -377,15 +444,19 @@ def read_install_info(
     else:
         install_mode = str(meta.get("install_mode") or "rsync")
 
+    raw_repo = (
+        git_repo
+        or str(meta.get("repo_url") or "")
+        or str(manifest.get("repository") or "")
+    )
+    validated_repo = validate_repo_url(raw_repo) if raw_repo.strip() else ""
+    validated_branch = validate_branch(str(meta.get("branch") or DEFAULT_BRANCH))
+
     return {
         "installed_commit": git_commit or normalize_sha(meta.get("installed_commit")),
         "installed_version": str(manifest.get("version") or meta.get("installed_version") or "unknown"),
-        "repo_url": (
-            git_repo
-            or normalize_repo_url(str(meta.get("repo_url") or ""))
-            or normalize_repo_url(str(manifest.get("repository") or ""))
-        ),
-        "branch": str(meta.get("branch") or DEFAULT_BRANCH),
+        "repo_url": validated_repo,
+        "branch": validated_branch,
         "install_mode": install_mode,
         "installed_at": meta.get("installed_at"),
     }
@@ -397,9 +468,11 @@ def fetch_remote_commit_via_git(
     timeout: int = NETWORK_TIMEOUT_SEC,
 ) -> str:
     """Resolve remote branch HEAD SHA using git ls-remote."""
+    safe_url = validate_repo_url(repo_url)
+    safe_branch = validate_branch(branch)
     try:
         proc = subprocess.run(
-            ["git", "ls-remote", repo_url, f"refs/heads/{branch}"],
+            ["git", "ls-remote", "--", safe_url, f"refs/heads/{safe_branch}"],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -412,13 +485,13 @@ def fetch_remote_commit_via_git(
         detail = (proc.stderr or proc.stdout or "").strip() or f"exit code {proc.returncode}"
         raise RuntimeError(f"git ls-remote error: {detail}")
 
-    pattern = re.compile(rf"^([0-9a-fA-F]{{40}})\s+refs/heads/{re.escape(branch)}$")
+    pattern = re.compile(rf"^([0-9a-fA-F]{{40}})\s+refs/heads/{re.escape(safe_branch)}$")
     for line in proc.stdout.splitlines():
         match = pattern.match(line.strip())
         if match:
             return match.group(1).lower()
 
-    raise RuntimeError(f"No refs/heads/{branch} commit found in git ls-remote output")
+    raise RuntimeError(f"No refs/heads/{safe_branch} commit found in git ls-remote output")
 
 
 def fetch_remote_commit_via_github_api(
@@ -427,11 +500,13 @@ def fetch_remote_commit_via_github_api(
     timeout: int = NETWORK_TIMEOUT_SEC,
 ) -> str:
     """Resolve remote branch HEAD SHA via GitHub REST API."""
-    slug = extract_github_owner_repo(repo_url)
+    safe_url = validate_repo_url(repo_url)
+    safe_branch = validate_branch(branch)
+    slug = extract_github_owner_repo(safe_url)
     if slug is None:
         raise RuntimeError("GitHub REST fallback unavailable for non-GitHub URL")
     owner, repo = slug
-    api_url = f"https://api.github.com/repos/{owner}/{repo}/commits/{urllib.parse.quote(branch)}"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/commits/{urllib.parse.quote(safe_branch)}"
     req = urllib.request.Request(
         api_url,
         headers={
@@ -457,15 +532,15 @@ def fetch_remote_main_commit(
     timeout: int = NETWORK_TIMEOUT_SEC,
 ) -> str:
     """Fetch remote branch SHA, preferring git ls-remote and falling back to GitHub API."""
-    if not repo_url:
-        raise RuntimeError("Repository URL is empty")
+    safe_url = validate_repo_url(repo_url)
+    safe_branch = validate_branch(branch)
     try:
-        return fetch_remote_commit_via_git(repo_url, branch=branch, timeout=timeout)
+        return fetch_remote_commit_via_git(safe_url, branch=safe_branch, timeout=timeout)
     except RuntimeError as git_err:
-        if extract_github_owner_repo(repo_url) is None:
+        if extract_github_owner_repo(safe_url) is None:
             raise
         try:
-            return fetch_remote_commit_via_github_api(repo_url, branch=branch, timeout=timeout)
+            return fetch_remote_commit_via_github_api(safe_url, branch=safe_branch, timeout=timeout)
         except RuntimeError as api_err:
             raise RuntimeError(f"{git_err}; {api_err}") from api_err
 
@@ -623,9 +698,13 @@ def check_for_updates(
     resolved_home = resolve_gemini_home(gemini_home)
     resolved_state = resolve_state_file(state_file, resolved_home)
     cache_dir = resolve_cache_dir(resolved_home)
-    install_info = read_install_info(plugin_root, resolved_home)
-    repo_url = install_info["repo_url"]
-    eff_branch = branch or install_info["branch"] or DEFAULT_BRANCH
+
+    try:
+        install_info = read_install_info(plugin_root, resolved_home)
+        repo_url = validate_repo_url(install_info["repo_url"])
+        eff_branch = validate_branch(branch or install_info["branch"] or DEFAULT_BRANCH)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
 
     def _run_check() -> dict[str, Any]:
         now = time.time()
@@ -677,20 +756,104 @@ def check_for_updates(
         return _run_check()
 
 
+def _validate_zip_member(member: zipfile.ZipInfo, extract_root: Path) -> tuple[Path, int, bool]:
+    """Validate ZipInfo safety (path traversal, Windows drives, symlinks, special modes)."""
+    name = member.filename
+    if (
+        not name
+        or "\x00" in name
+        or "\\" in name
+        or name.startswith("/")
+        or PureWindowsPath(name).drive
+        or WINDOWS_DRIVE_RE.match(name)
+        or ".." in name.split("/")
+    ):
+        raise RuntimeError(f"Unsafe path in archive: {name!r}")
+
+    mode = member.external_attr >> 16
+    ftype = stat.S_IFMT(mode)
+    if stat.S_ISLNK(mode):
+        raise RuntimeError(f"Unsafe symlink entry in archive: {name!r}")
+    if ftype not in (0, stat.S_IFREG, stat.S_IFDIR):
+        raise RuntimeError(f"Unsafe file type in archive: {name!r} (mode={oct(mode)})")
+
+    member_path = (extract_root / name).resolve()
+    if member_path != extract_root and extract_root not in member_path.parents:
+        raise RuntimeError(f"Unsafe path escaping extract root in archive: {name!r}")
+
+    is_dir = member.is_dir() or ftype == stat.S_IFDIR or name.endswith("/")
+    return member_path, mode, is_dir
+
+
 def _safe_extract_zip(zip_path: Path, extract_dir: Path) -> Path:
-    """Safely extract a GitHub archive zip into extract_dir and return the inner repo root."""
+    """Safely extract a GitHub archive zip with symlink, path, count, and size protections."""
     extract_root = extract_dir.resolve()
+    total_uncompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.infolist():
-            member_path = (extract_root / member.filename).resolve()
-            if member_path != extract_root and extract_root not in member_path.parents:
-                raise RuntimeError(f"Unsafe path in archive: {member.filename}")
-        zf.extractall(extract_root)
+        members = zf.infolist()
+        if len(members) > MAX_ARCHIVE_FILES:
+            raise RuntimeError(
+                f"Archive exceeds maximum entry count ({len(members)} > {MAX_ARCHIVE_FILES})"
+            )
+
+        for member in members:
+            member_path, mode, is_dir = _validate_zip_member(member, extract_root)
+            if member.file_size < 0 or total_uncompressed + member.file_size > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                raise RuntimeError(
+                    f"Archive exceeds maximum uncompressed size ({MAX_ARCHIVE_UNCOMPRESSED_BYTES} bytes)"
+                )
+            if is_dir:
+                member_path.mkdir(parents=True, exist_ok=True)
+                continue
+
+            member_path.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(member, "r") as src, member_path.open("wb") as dst:
+                while True:
+                    chunk = src.read(ARCHIVE_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total_uncompressed += len(chunk)
+                    if total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                        raise RuntimeError(
+                            f"Archive exceeds maximum uncompressed size ({MAX_ARCHIVE_UNCOMPRESSED_BYTES} bytes)"
+                        )
+                    dst.write(chunk)
+
+            if (mode & 0o111) != 0 or member.filename.endswith(".sh"):
+                os.chmod(member_path, 0o755)
+            else:
+                os.chmod(member_path, 0o644)
 
     subdirs = [p for p in extract_root.iterdir() if p.is_dir()]
     if len(subdirs) == 1:
         return subdirs[0]
     return extract_root
+
+
+def _download_archive_bounded(archive_url: str, zip_path: Path) -> None:
+    """Download a remote zip archive enforcing size limits."""
+    req = urllib.request.Request(archive_url, headers={"User-Agent": "llm-research-updater"})
+    with urllib.request.urlopen(req, timeout=ARCHIVE_TIMEOUT_SEC) as resp:
+        headers = getattr(resp, "headers", None)
+        content_len = headers.get("Content-Length") if headers is not None else None
+        if content_len:
+            with contextlib.suppress(ValueError):
+                if int(content_len) > MAX_ARCHIVE_BYTES:
+                    raise RuntimeError(
+                        f"Archive Content-Length exceeds limit ({content_len} > {MAX_ARCHIVE_BYTES})"
+                    )
+        total = 0
+        with zip_path.open("wb") as out:
+            while True:
+                chunk = resp.read(ARCHIVE_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_ARCHIVE_BYTES:
+                    raise RuntimeError(
+                        f"Archive download exceeds maximum size ({MAX_ARCHIVE_BYTES} bytes)"
+                    )
+                out.write(chunk)
 
 
 def fetch_staging_repo(
@@ -699,14 +862,14 @@ def fetch_staging_repo(
     tmp_dir: Path,
 ) -> tuple[Path, str | None]:
     """Fetch remote branch into a temporary staging directory and return (staging_dir, commit)."""
-    if not repo_url:
-        raise RuntimeError("Repository URL is empty; cannot fetch update")
+    safe_url = validate_repo_url(repo_url)
+    safe_branch = validate_branch(branch)
 
     staging = tmp_dir / "repo"
     git_err_detail = ""
     try:
         proc = subprocess.run(
-            ["git", "clone", "--depth", "1", "--branch", branch, repo_url, str(staging)],
+            ["git", "clone", "--depth", "1", "--branch", safe_branch, "--", safe_url, str(staging)],
             capture_output=True,
             text=True,
             timeout=CLONE_TIMEOUT_SEC,
@@ -720,27 +883,25 @@ def fetch_staging_repo(
 
     shutil.rmtree(staging, ignore_errors=True)
 
-    slug = extract_github_owner_repo(repo_url)
+    slug = extract_github_owner_repo(safe_url)
     if slug is None:
         raise RuntimeError(f"git clone failed: {git_err_detail}")
 
     owner, repo = slug
-    archive_url = f"https://github.com/{owner}/{repo}/archive/refs/heads/{urllib.parse.quote(branch)}.zip"
+    archive_url = f"https://github.com/{owner}/{repo}/archive/refs/heads/{urllib.parse.quote(safe_branch)}.zip"
     zip_path = tmp_dir / "archive.zip"
     extract_dir = tmp_dir / "extracted"
     extract_dir.mkdir(parents=True, exist_ok=True)
 
-    req = urllib.request.Request(archive_url, headers={"User-Agent": "llm-research-updater"})
     try:
-        with urllib.request.urlopen(req, timeout=ARCHIVE_TIMEOUT_SEC) as resp:
-            zip_path.write_bytes(resp.read())
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        _download_archive_bounded(archive_url, zip_path)
+    except (urllib.error.URLError, TimeoutError, OSError, RuntimeError) as exc:
         raise RuntimeError(f"git clone failed ({git_err_detail}); archive download failed ({exc})") from exc
 
     extracted_root = _safe_extract_zip(zip_path, extract_dir)
     commit: str | None = None
     with contextlib.suppress(RuntimeError):
-        commit = fetch_remote_commit_via_github_api(repo_url, branch=branch)
+        commit = fetch_remote_commit_via_github_api(safe_url, branch=safe_branch)
     return extracted_root, commit
 
 
@@ -841,67 +1002,80 @@ def apply_update(
     """Safely download, validate, and apply the latest main branch update."""
     resolved_home = resolve_gemini_home(gemini_home)
     resolved_state = resolve_state_file(state_file, resolved_home)
+    cache_dir = resolve_cache_dir(resolved_home)
     target_dst = resolve_target_plugin_dst(resolved_home)
 
     refusal = _check_safe_apply_target(plugin_root, target_dst)
     if refusal is not None:
         return {"ok": False, "refused": True, "exit_code": 2, "error": refusal}
 
-    install_info = read_install_info(plugin_root, resolved_home)
-    repo_url = install_info["repo_url"]
-    eff_branch = branch or install_info["branch"] or DEFAULT_BRANCH
-    prev_state = read_json_file(resolved_state)
+    with _acquire_nonblocking_lock(cache_dir / "apply.lock") as acquired:
+        if not acquired:
+            return {
+                "ok": False,
+                "refused": True,
+                "exit_code": 1,
+                "error": "Another update (--apply) is already in progress.",
+            }
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="llm-research-update-"))
-    try:
-        staging, fetched_commit = fetch_staging_repo(repo_url, eff_branch, tmp_dir)
-        validate_staging_dir(staging)
-        effective_commit = fetched_commit or normalize_sha(prev_state.get("remote_commit"))
+        try:
+            install_info = read_install_info(plugin_root, resolved_home)
+            repo_url = validate_repo_url(install_info["repo_url"])
+            eff_branch = validate_branch(branch or install_info["branch"] or DEFAULT_BRANCH)
+        except ValueError as exc:
+            return {"ok": False, "refused": False, "exit_code": 1, "error": str(exc)}
 
-        install_output = _run_staging_install(
-            staging, resolved_home, repo_url, eff_branch, effective_commit
-        )
+        prev_state = read_json_file(resolved_state)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="llm-research-update-"))
+        try:
+            staging, fetched_commit = fetch_staging_repo(repo_url, eff_branch, tmp_dir)
+            validate_staging_dir(staging)
+            effective_commit = fetched_commit or normalize_sha(prev_state.get("remote_commit"))
 
-        new_info = read_install_info(target_dst, resolved_home)
-        if effective_commit and new_info.get("installed_commit") != effective_commit:
-            write_install_meta(
-                target_dst,
-                target_dst,
-                resolved_home,
-                commit=effective_commit,
-                repo_url=repo_url,
-                branch=eff_branch,
+            install_output = _run_staging_install(
+                staging, resolved_home, repo_url, eff_branch, effective_commit
             )
+
             new_info = read_install_info(target_dst, resolved_home)
+            if effective_commit and new_info.get("installed_commit") != effective_commit:
+                write_install_meta(
+                    target_dst,
+                    target_dst,
+                    resolved_home,
+                    commit=effective_commit,
+                    repo_url=repo_url,
+                    branch=eff_branch,
+                )
+                new_info = read_install_info(target_dst, resolved_home)
 
-        final_commit = effective_commit or new_info.get("installed_commit")
-        now = time.time()
-        updated_state = {
-            "schema_version": 1,
-            "repo_url": repo_url,
-            "branch": eff_branch,
-            "remote_commit": final_commit,
-            "remote_checked_at": now,
-            "last_attempt_at": now,
-            "last_error": None,
-            "dismissed_commit": None,
-        }
-        write_json_atomic(resolved_state, updated_state)
+            final_commit = effective_commit or new_info.get("installed_commit")
+            now = time.time()
+            updated_state = {
+                "schema_version": 1,
+                "repo_url": repo_url,
+                "branch": eff_branch,
+                "remote_commit": final_commit,
+                "remote_checked_at": now,
+                "last_attempt_at": now,
+                "last_error": None,
+                "dismissed_commit": None,
+            }
+            write_json_atomic(resolved_state, updated_state)
 
-        return {
-            "ok": True,
-            "exit_code": 0,
-            "plugin_dst": str(target_dst),
-            "installed_version": new_info.get("installed_version"),
-            "installed_commit": final_commit,
-            "repo_url": repo_url,
-            "branch": eff_branch,
-            "install_output": install_output,
-        }
-    except Exception as exc:
-        return {"ok": False, "refused": False, "exit_code": 1, "error": str(exc)}
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+            return {
+                "ok": True,
+                "exit_code": 0,
+                "plugin_dst": str(target_dst),
+                "installed_version": new_info.get("installed_version"),
+                "installed_commit": final_commit,
+                "repo_url": repo_url,
+                "branch": eff_branch,
+                "install_output": install_output,
+            }
+        except Exception as exc:
+            return {"ok": False, "refused": False, "exit_code": 1, "error": str(exc)}
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def dismiss_update(
@@ -1002,7 +1176,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(res, ensure_ascii=False))
         else:
-            if res.get("ok"):
+            if res.get("skipped") == "locked":
+                print("Skipped update check: another check is already in progress.")
+            elif res.get("ok"):
                 cur = (res.get("installed_commit") or "unknown")[:7]
                 rem = (res.get("remote_commit") or "unknown")[:7]
                 print(f"Checked {res.get('repo_url')} ({res.get('branch')}): local={cur}, remote={rem}")

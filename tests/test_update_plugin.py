@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -434,14 +435,17 @@ def test_apply_update_end_to_end_with_rule_backup_and_archive_fallback(tmp_path:
         return orig_run(cmd, *args, **kwargs)
 
     class _ZipResp:
+        def __init__(self):
+            self._buf = io.BytesIO(zip_bytes)
+
         def __enter__(self):
             return self
 
         def __exit__(self, *args):
             return False
 
-        def read(self) -> bytes:
-            return zip_bytes
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
 
     monkeypatch.setattr(update_plugin.subprocess, "run", fail_git_clone)
     monkeypatch.setattr(
@@ -668,7 +672,7 @@ def test_apply_update_archive_zip_fallback_records_commit_in_both_metas(
 
     class _BytesResp:
         def __init__(self, data: bytes):
-            self._data = data
+            self._buf = io.BytesIO(data)
 
         def __enter__(self):
             return self
@@ -676,8 +680,8 @@ def test_apply_update_archive_zip_fallback_records_commit_in_both_metas(
         def __exit__(self, *args):
             return False
 
-        def read(self) -> bytes:
-            return self._data
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
 
     # Case A: archive zip succeeds while GitHub API fails -> falls back to cached state remote_commit
     def fake_urlopen(req, **kwargs):
@@ -699,3 +703,142 @@ def test_apply_update_archive_zip_fallback_records_commit_in_both_metas(
     assert plugin_meta["installed_commit"] == sha_zip
     assert cache_meta["installed_commit"] == sha_zip
     assert plugin_meta["installed_commit"] != sha1
+    assert ((plugin_dst / "scripts" / "install.sh").stat().st_mode & 0o111) != 0
+
+
+def test_git_option_injection_rce_and_branch_validation_blocked(tmp_path: Path):
+    sentinel = tmp_path / "PWNED_BY_GIT_OPTION"
+    evil_repo = f"--upload-pack=touch {sentinel}"
+    evil_branch = "--upload-pack=touch /tmp/nope"
+
+    for bad_url in (evil_repo, "-oProxyCommand=id", "ext::sh -c id", ""):
+        with pytest.raises(ValueError):
+            update_plugin.validate_repo_url(bad_url)
+
+    for bad_branch in (evil_branch, "-c", "main..dev", "feat@{0}", "a b", "bad/"):
+        with pytest.raises(ValueError):
+            update_plugin.validate_branch(bad_branch)
+
+    with pytest.raises(ValueError):
+        update_plugin.fetch_remote_commit_via_git(evil_repo, "main")
+    with pytest.raises(ValueError):
+        update_plugin.fetch_staging_repo(evil_repo, "main", tmp_path / "stage_bad")
+    assert not sentinel.exists()
+
+    # Poisoned .install-meta.json must also be blocked on --check and --apply
+    gem = tmp_path / "gem_poison"
+    plugin_dst = gem / "config" / "plugins" / "llm-research"
+    _copy_plugin_tree(plugin_dst)
+    update_plugin.write_json_atomic(
+        plugin_dst / ".install-meta.json",
+        {"repo_url": evil_repo, "branch": evil_branch, "installed_commit": "a" * 40},
+    )
+    check_res = update_plugin.check_for_updates(plugin_dst, gemini_home=gem)
+    assert check_res["ok"] is False
+    apply_res = update_plugin.apply_update(plugin_dst, gemini_home=gem)
+    assert apply_res["ok"] is False
+    assert not sentinel.exists()
+
+
+def test_safe_extract_zip_blocks_symlink_windows_traversal_and_size_bombs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # 1. Symlink entry (S_IFLNK)
+    sym_zip = tmp_path / "symlink.zip"
+    with zipfile.ZipFile(sym_zip, "w") as zf:
+        zi = zipfile.ZipInfo("llm-research-main/evil_link")
+        zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(zi, "/etc/passwd")
+    with pytest.raises(RuntimeError, match="symlink"):
+        update_plugin._safe_extract_zip(sym_zip, tmp_path / "out_sym")
+
+    # 2. Windows drive & backslash traversal
+    for bad_name in ("C:/evil.txt", r"..\..\win_escape.txt", "/abs/evil.txt", "a/../b"):
+        bad_zip = tmp_path / "bad_path.zip"
+        with zipfile.ZipFile(bad_zip, "w") as zf:
+            zf.writestr(bad_name, "boom")
+        with pytest.raises(RuntimeError, match="Unsafe path"):
+            update_plugin._safe_extract_zip(bad_zip, tmp_path / "out_bad")
+
+    # 3. Entry count limit
+    many_zip = tmp_path / "many.zip"
+    with zipfile.ZipFile(many_zip, "w") as zf:
+        for idx in range(4):
+            zf.writestr(f"llm-research-main/f{idx}.txt", "x")
+    monkeypatch.setattr(update_plugin, "MAX_ARCHIVE_FILES", 3)
+    with pytest.raises(RuntimeError, match="entry count"):
+        update_plugin._safe_extract_zip(many_zip, tmp_path / "out_many")
+    monkeypatch.setattr(update_plugin, "MAX_ARCHIVE_FILES", 5000)
+
+    # 4. Uncompressed byte bomb limit
+    big_zip = tmp_path / "big.zip"
+    with zipfile.ZipFile(big_zip, "w") as zf:
+        zf.writestr("llm-research-main/big.txt", "A" * 200)
+    monkeypatch.setattr(update_plugin, "MAX_ARCHIVE_UNCOMPRESSED_BYTES", 100)
+    with pytest.raises(RuntimeError, match="uncompressed size"):
+        update_plugin._safe_extract_zip(big_zip, tmp_path / "out_big")
+
+    # 5. Download stream cap
+    monkeypatch.setattr(update_plugin, "MAX_ARCHIVE_BYTES", 50)
+
+    class _OversizedResp:
+        headers = {"Content-Length": "200"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _n: int = -1) -> bytes:
+            return b"x" * 200
+
+    monkeypatch.setattr(update_plugin.urllib.request, "urlopen", lambda *a, **kw: _OversizedResp())
+    with pytest.raises(RuntimeError, match="Content-Length|maximum size"):
+        update_plugin._download_archive_bounded("https://github.com/a/b/archive/refs/heads/main.zip", tmp_path / "dl.zip")
+
+
+def test_p2_fixes_non_dict_manifest_branch_plumbing_apply_lock_and_locked_check_output(tmp_path: Path):
+    # P2-1: Non-dict PLUGIN_ROOT/plugin.json must not crash ensure_global_rules.py
+    bad_plugin = tmp_path / "bad_plugin"
+    bad_plugin.mkdir()
+    (bad_plugin / "plugin.json").write_text("[]", encoding="utf-8")
+    gem = tmp_path / "gem_p2"
+    payload = _run_ensure_hook(REPO_ROOT, gem, extra_env={"PLUGIN_ROOT": str(bad_plugin)})
+    assert "injectSteps" in payload
+
+    # P2-2: LLM_RESEARCH_BRANCH flows through install.sh into .install-meta.json
+    work = tmp_path / "branch_repo"
+    _copy_plugin_tree(work)
+    _git(work, "init", "--initial-branch=release-v2")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-m", "branch commit")
+    env = os.environ.copy()
+    env["GEMINI_HOME"] = str(gem)
+    env["LLM_RESEARCH_BRANCH"] = "release-v2"
+    env["PATH"] = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+    subprocess.run(["bash", str(work / "scripts" / "install.sh")], env=env, check=True)
+    plugin_dst = gem / "config" / "plugins" / "llm-research"
+    meta = json.loads((plugin_dst / ".install-meta.json").read_text(encoding="utf-8"))
+    assert meta["branch"] == "release-v2"
+
+    # P2-4a: Concurrent --apply blocked by apply.lock
+    cache_dir = update_plugin.resolve_cache_dir(gem)
+    with update_plugin._acquire_nonblocking_lock(cache_dir / "apply.lock") as locked:
+        assert locked is True
+        res = update_plugin.apply_update(plugin_dst, gemini_home=gem)
+        assert res["ok"] is False
+        assert res["refused"] is True
+        assert "already in progress" in res["error"]
+
+    # P2-4b: Locked --check prints skip message instead of local=None, remote=None
+    with update_plugin._acquire_nonblocking_lock(cache_dir / "update-check.lock") as locked:
+        assert locked is True
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            rc = update_plugin.main(
+                ["--check", "--plugin-root", str(plugin_dst), "--gemini-home", str(gem)]
+            )
+        assert rc == 0
+        assert "Skipped update check" in out_buf.getvalue()
+        assert "None" not in out_buf.getvalue()

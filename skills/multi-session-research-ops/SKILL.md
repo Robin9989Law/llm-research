@@ -45,41 +45,35 @@ description: >-
 
 *测试设计配合 `@skill:experiment-redline-audit`，Colab 与显存硬件执行配合 `@skill:colab-gpu-experiment-ops`。*
 
-## 2. 五阶段闭环门禁状态机与 4 问实质性签发
+## 2. 六步闭环科研流转与 4 问实质性签发
 
 评审每次签发门禁（`GO_PLAN`、`GO_SMOKE`、`GO_FULL`、`GO_CLOSEOUT` 或 `CONDITIONAL`）都必须采用 [references/handoff_templates.md](./references/handoff_templates.md) 中的模板 `(e)`，并对 **全部 4 个必答签发问题** 给出实质性核查结论：
 
-1. **Q1 — 数据与产物真实性**：核验磁盘或锁定 `commit SHA` 上的真实产物、日志与清单哈希（处于 Stage-0 `GO_PLAN` 时，Q1 调整为 **前置输入与问题边界核对**：对照原始文档核验输入数据集、问题定义与范围假设）。
-2. **Q2 — 基线执行与参数等价性**：核验各基线是否按等价的上下文、提示预算与超参数公平跑完（处于 Stage-0 `GO_PLAN` 时，Q2 调整为 **基线公平性与预算核对**：核验计划中的基线设置、算力预算与对齐控制）。
+1. **Q1 — 数据与产物真实性**：核验磁盘或锁定 `commit SHA` 上的真实产物、日志与清单哈希（处于立题/设计 `GO_PLAN` 时，Q1 适配为 **前置输入与问题边界核对**：对照原始文档核验输入数据集、问题定义与“做什么/不做什么”范围边界）。
+2. **Q2 — 基线执行与参数等价性**：核验各基线是否按等价的上下文、提示预算与超参数公平跑完（处于 `GO_PLAN` 时，Q2 适配为 **基线公平性与预算核对**：核验计划中的基线设置、算力预算与对齐控制）。
 3. **Q3 — 主张强度与证据对齐**：明确标注 `EXACT` 还是 `NARROWER`。凡属收窄口径或受 `User Ruling` 约束的边界，必须写明降级后的精确范围。
 4. **Q4 — 主动证伪尝试**：至少记录 `>= 1` 条具体证伪核查，并给出精确的 `file:line` 与原文引用（`> ...`）或清单 `SHA-256` 哈希。
 
-1. **Stage 0 — 先开框架，主控抛想法 -> 盲审分析立题并签发 `GO_PLAN`**：
-   - 先按 `## 0.` 启动完整三会话闭环；用户在 **主控窗口** 提出初步研究想法或方向直觉，由主控派只读子智能体整理资料后转交 **独立盲审会话** 具体执行文献查新、原文对比、反向证伪与边界剖析（形成 `docs/...` 预注册方案）。
-   - 等评审给出 4 问齐全的 `GO_PLAN` 签发后，再进入编码实现或显卡准备。
-2. **Stage 1 — 子智能体实现与 `0-compute` 本地验证**：
-   - 带着明确的验收标准，通过 `invoke_subagent` 把实现与对抗式测试交给编码子智能体。
-   - 确认末次修改后 **全部** 本地 `0-compute` 检查跑通（`pytest`、`--dry-run-scan-only --seed <smoke_seed>`、`--cpu-mock-smoke`）。
-   - 将干净工作树提交并推送到 `origin/main`，记下短 `commit SHA` 以及 `eval_manifest.set_sha256`、`content_manifest.set_sha256`。
-   - 通过 `send_message` 把 `commit SHA`、`file:line` 核查索引与实测检查输出发给评审会话。
-3. **Stage 2 — 预同步、评审等待期安全算力准备（待审分支 `HOLD`）与书面冒烟门禁（`GO_SMOKE`）**：
-   - 等待评审签发期间，待审分支的冒烟与全量评测保持 **`HOLD`**。先做 **`0-GPU Pre-Sync`**（通过 `git pull --ff-only` 或在无 `.git` 的 Colab 运行时上用 `git archive` 加文件一致性校验同步锁定 `commit SHA`，归档旧产物，并在远端跑通 `pytest` 与 `--dry-run-scan-only` 清单校验）。
-   - **评审等待期防显卡空转**：若远程显卡已经就绪，**不要** 在等评审期间让卡干等空转，而应只运行与待审代码及 Holdout 集严格隔离的安全准备工作：
-     1. **缓存预热**：提前下载并预热后续所需的模型权重与分词器到本地 `cache`；
-     2. **硬件探针**：用合成或公开虚拟输入跑真实显存、KV-cache、对话模板与吞吐探针（例如验证峰值显存 `<= 0.88 * VRAM` 及 OOM 减半回退机制，绝不触碰 Holdout 切分）；
-     3. **已获批冻结任务**：运行 **已获批、已冻结** 的独立上游资产或解耦基线——前提是其代码与输入已处于 `GO`-locked 冻结状态，与待审分支没有代码依赖或输出目录重叠，且 **必须在检出至 `GO`-locked 冻结 commit SHA 的独立隔离目录中执行**（严禁在刚同步过未批 `<commit_sha>` 的同一目录里直接开跑），或者先做显式 `git diff <frozen_sha> <commit_sha>` 核验，证明冻结 SHA 与待审 `<commit_sha>` 之间 loader/util/config 零共享改动。
-   - **评审等待期硬红线**：
-     - **严禁** 跑未获批待审分支的冒烟或全量评测；
-     - **严禁** 触碰 Holdout 切分（防止 `HOLDOUT_CONTAMINATION`）；
-     - **严禁** 在 `STOP & FIX` 污染目录上直接 `--resume`。
-   - **高优抢占与兜底卡释放**：一旦评审签发 `GO_SMOKE` / `GO_FULL`，在当前原子预备批次收尾或暂停后立即把显卡切换给 `P0` 主线已批实验；若等待期间既无安全准备可做、评审耗时又长，按 `@skill:colab-gpu-experiment-ops` 停掉或退回临时兜底卡（如 `40GB` A100），避免白白烧掉 `CU`。
-   - 若在 `0-GPU Pre-Sync` 后收到评审的 `STOP & FIX`，该预同步 `commit SHA` 立即作废，必须针对修复后的新 SHA 重做一次 `0-GPU Pre-Sync` 才能解锁冒烟。
-   - 仅当收到评审针对该精确 `commit SHA` 发出的书面 `GO_SMOKE`（含全部 4 问实质作答）后，才向 GPU 执行会话派发 `--smoke-n`（小样本 + 专用冒烟种子）。
-4. **Stage 3 — 冒烟审计门禁 -> 全量启动（`GO_FULL`）**：
-   - 将冒烟 JSON、`dev` 收敛指标、截断与类别均衡情况及清单哈希交回评审会话。
-   - 仅当评审针对冒烟明确给出 4 问齐全的 `GO_FULL` 签发后，才授权 GPU 执行会话启动 `N>=300` 全量跑卡（使用独立正式评测种子，如 `202603`）。
-5. **Stage 4 — 全量运行收尾与并行审计（`GO_CLOSEOUT`）**：
-   - 执行会话上报落盘输出路径与实测汇总指标；评审会话完成最终 4 问 `GO_CLOSEOUT` 审计并更新 `reviews/` 台账。
+### 六步全周期流转规范（先开框架，逐关过审）
+
+1. **Step 1 — 立题验证（主控说想法 → 评审按方法论核验）**：
+   - 先按 `## 0.` 启动完整三会话闭环；用户在 **主控窗口** 说出初步研究想法，主控整理背景后转交 **独立盲审会话**。
+   - **独立盲审会话** 严格启用 `@skill:research-novelty-and-framing-audit` 执行“先查后断”、近邻原文比对、六问机制边界、零数值初筛与反向证伪分析，判定是否值得推进。
+2. **Step 2 — 范围与实验设计（主控定“做与不做” + 出方案 → 评审签 `GO_PLAN` → 进实验会话）**：
+   - 主控先与用户敲定清晰的范围边界（**做什么、明确不做什么**），再派子智能体起草完整实验设计方案（`docs/...`），并随编码与本地 `0-compute` 检查（`pytest`、`--dry-run-scan-only --seed <smoke_seed>`、`--cpu-mock-smoke`）提交干净 `commit SHA`（附 `eval_manifest.set_sha256`、`content_manifest.set_sha256`）给评审。
+   - 仅当评审针对方案与代码签发 4 问齐全的 **`GO_PLAN`**（及代码预审通过）后，才交由 **GPU 实验会话** 进入同步与上卡流程。
+3. **Step 3 — 实验过程三方循环（主控 ↔ 评审 ↔ 实验）**：
+   - **等待期与 `0-GPU Pre-Sync`**：待审分支保持 **`HOLD`**，先做 **`0-GPU Pre-Sync`**（`git pull --ff-only` 或 `git archive` 一致性同步，跑通远端 `pytest` 与 `--dry-run-scan-only`）。若远程显卡就绪，按 **评审等待期防显卡空转** 执行安全准备：① **缓存预热**（权重/分词器本地 `cache`）；② **硬件探针**（虚拟/公开输入测峰值显存 `<= 0.88 * VRAM`、KV-cache 与 OOM 减半，严禁碰 Holdout）；③ **已获批冻结任务**（仅限处于 `GO`-locked 冻结状态、与待审分支零依赖冲突的独立上游/基线，且 **必须在检出至 `GO`-locked 冻结 commit SHA 的独立隔离目录中执行**，或先以 `git diff <frozen_sha> <commit_sha>` 证明 loader/util/config 零共享改动）。严禁跑未批分支冒烟/全量、严禁碰 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁在 `STOP & FIX` 目录续跑；收到 `GO_SMOKE` / `GO_FULL` 后立即抢占切回 `P0` 主线，若长等无安全任务可做按 `@skill:colab-gpu-experiment-ops` 停掉临时 `40GB` `A100` 止损 `CU`。
+   - **冒烟 → 修复 → 全量循环**：拿到精确 `<commit_sha>` 的书面 `GO_SMOKE` 后由实验会话跑 `--smoke-n`（在 `STOP & FIX` 后须重做 `0-GPU Pre-Sync`）；将冒烟指标、截断与均衡汇报给评审拿到 `GO_FULL` 后再授权全量跑卡（如 `--seed 202603`）。
+4. **Step 4 — 实验数据整理（主控整理完交评审 → 审定重做与补测）**：
+   - 实验跑完后，主控派子智能体结合 `audit_dataset.py` 与 `audit_stats.py`（聚类 Bootstrap、功效与缺臂检查）整理完整结果矩阵与异常日志，统一交给 **独立盲审会话**。
+   - **评审** 逐项核对真实性、对比公平性与统计口径，明确拍板**哪些结果必须重做、哪些需要补测对齐、哪些予以锁定**，形成复核结论并留存 `reviews/`。
+5. **Step 5 — 可视化阶段（主控出方案 → 评审过红线 → 再呈交用户审核）**：
+   - 数据经评审锁定后，主控基于锁定数据提出图表可视化方案（选图型如配对差值图 / Agent 闭环图、配色、子图与图注统计口径）并跑通 `audit_paper.py` 插图检查（`fig-lint`、`svg-check`、`svg-layout-check`、`pdf-text-check`）。
+   - **必须先由评审检查通过**（无误导误差棒、无彩虹色图、落纸字号与图文一致达标）后，**主控再呈交给用户最终审核拍板**。
+6. **Step 6 — 写论文与投稿阶段（主控先写大纲 → 评审通过 → 逐块写、逐块评）**：
+   - 正式动笔前，**主控** 先整理全文结构大纲与各节主张–证据映射送 **评审** 核查（确认 `EXACT` / `NARROWER` 边界与证据不漏项）。
+   - **大纲经评审通过后**，按 `@skill:paper-writing-and-polishing` 切换正式英文学术写作，严格执行 **“逐块撰写、逐块送评审把关”**（配合 `audit_paper.py` 的 `tex-sync` / `bib-check` / `consistency-sweep` / `claim-hygiene`），全部收口后由评审签发 `GO_CLOSEOUT` 并接入 `@skill:mock-review-and-rebuttal` 做投稿前模拟审稿与返修打包。
 
 ## 3. 紧急 `HOLD`、`STOP & FIX` 止损恢复、僵局熔断与复审锁范围
 

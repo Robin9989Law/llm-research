@@ -363,3 +363,54 @@ def test_colab_per_unit_pullback_and_pre_eviction_drain_rules():
     assert "单格完成即全量回拉（禁攒多格）" in skill_text
     assert "21.5–22h" in skill_text
     assert "PRE_EVICTION_DRAIN" in skill_text
+
+
+def test_four_lane_routing_shared_cache_guardrails_and_budgets():
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # [NB-02] colab-gpu-experiment-ops/SKILL.md line & description budgets
+    colab_lines = colab_text.splitlines()
+    assert len(colab_lines) <= 180, f"colab SKILL.md exceeded 180 lines: {len(colab_lines)}"
+    fm_match = re.match(r"^---\n(.*?)\n---", colab_text, flags=re.DOTALL)
+    assert fm_match is not None
+    desc_match = re.search(r"description:\s*>-\s*\n((?:\s+.*\n?)+)", fm_match.group(1))
+    assert desc_match is not None
+    colab_desc = " ".join(line.strip() for line in desc_match.group(1).splitlines())
+    assert len(colab_desc) <= 150, f"colab description exceeded 150 chars: {len(colab_desc)}"
+
+    # [F-01] ## 4.1 Shared-Cache Fast Prototyping hard guardrails
+    for token in (
+        "## 4.1",
+        "N<=32",
+        "严禁读取或接触 Holdout",
+        "STOP & FIX",
+        "input_fingerprint",
+        "探索期具体数值严禁写入冻结正文",
+        "N>32",
+        "GO_SMOKE",
+        "GO_FULL",
+        "21.5h` 启动撤离",
+        "22.0h` 硬死线",
+    ):
+        assert token in colab_text, token
+
+    # [F-01] + [F-02] multi-session-research-ops/SKILL.md 4-lane routing & role table alignment
+    for token in (
+        "四档车道分流",
+        "探索小样本快测车道",
+        "N<=32",
+        "N>32",
+        "HOLDOUT_CONTAMINATION",
+        "STOP & FIX",
+        "探索期具体数值严禁写入冻结正文",
+        "仅允许按 §5 探索小样本快测车道在闲置测试卡隔离跑非 Holdout `N<=32` 诊断，且严禁替代正式签发",
+    ):
+        assert token in skill_text, token
+
+    # [F-02] + [NB-03] handoff_templates.md 4-lane brief & Step 3b drain reminder
+    assert "Lane: <FAST_LOCAL | EXPLORE_SMALL_N | LIGHT_POST_CHECK | FULL_BLIND_GATE>" in handoff_text
+    sec_0 = _extract_section(handoff_text, "(0)")
+    assert "PRE_EVICTION_DRAIN at vm_uptime_h >= 21.5h" in sec_0
+    assert "22.0h" in sec_0 and "hard deadline" in sec_0

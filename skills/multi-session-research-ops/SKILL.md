@@ -8,7 +8,7 @@ description: >-
 
 用于统筹协调 **主控会话**、**编码子智能体**、**独立盲审会话** 与 **远程 GPU 执行会话** 的标准操作协议，确保“零自审放行、零未审烧卡”。
 
-各门禁的具体启动命令与消息模板见 [references/handoff_templates.md](./references/handoff_templates.md)；新建或重组项目时的目录结构可选参考 [references/recommended_workspace_layout.md](./references/recommended_workspace_layout.md)（非阻塞参考）。
+各门禁模板见 [references/handoff_templates.md](./references/handoff_templates.md)；目录结构可选参考 [references/recommended_workspace_layout.md](./references/recommended_workspace_layout.md)。
 
 ## 0. 新项目三会话启动流程（`@skill:conversations`）
 
@@ -24,13 +24,13 @@ description: >-
 
 ### 一键更换全部新会话接力协议（用户指令：`"更换所有会话"` / `"全部换新会话"`）
 
-当用户在新主控窗口发出 **“更换所有会话”**（或等价换窗接力命令）时，主控**不得**直接大量读仓或手写总结，立即按以下 `5` 步自动完成平滑接管：
+当用户在新主控窗口发出 **“更换所有会话”** 时，主控禁大量读仓或手写总结，按以下 `5` 步接管：
 
-1. **识别现存会话（`ListConversations`）**：调用 `ListConversations`（规则同上），自动盘点当前项目现存未归档窗口，区分**待退役旧三会话**与用户**已手动新开（或需自动 `CreateConversation` 新建）的同行窗口**（评审必须为 `gemini-4-neon-high`；GPU 执行为 `gemini-4-hydrogen-high`），绝不重复拉起多余标签页。
-2. **只读子智能体提取锚点（保主控极轻）**：仅派发 `1` 个只读 `invoke_subagent` 提取当前工程最新 `commit SHA`、最近 `reviews/*.md` 裁决、`.research/`（`holdout_access.jsonl`、`precompute_manifest.json`、`anomaly_log.md`）以及旧三会话末尾进度与仍在跑的定时/GPU 任务清单，浓缩为模板 `(h)` 锚点交接单回传主控。
-3. **绑定并唤醒新同行（`CreateConversation` / `send_message`）**：把本主控窗口标注为新协调枢纽；若目标新评审/新 GPU 窗口尚未建立则按 `## 0.` 模板拉起，若已存在则直接用 `send_message` 发送模板 `(i)` 的岗位激活＋锚点交接单（锁定本主控 `$ANTIGRAVITY_CONVERSATION_ID`、重申 `reviews/*.md` 只读隔离及当前 `HOLD` / 已批范围）。
+1. **识别现存会话（`ListConversations`）**：调用 `ListConversations`（规则同上），盘点现存未归档窗口，区分**待退役旧三会话**与**已手动新开（或需 `CreateConversation` 新建）的同行窗口**（评审 `gemini-4-neon-high`；GPU `gemini-4-hydrogen-high`），绝不重复拉起多余标签页。
+2. **只读子智能体提取锚点（保主控极轻）**：派 `1` 个只读 `invoke_subagent` 提取最新 `commit SHA`、最近 `reviews/*.md` 裁决、`.research/`（`holdout_access.jsonl`、`precompute_manifest.json`、`anomaly_log.md`）与旧三会话末尾进度/定时 GPU 任务清单，浓缩为模板 `(h)` 回传主控。
+3. **绑定并唤醒新同行（`CreateConversation` / `send_message`）**：标本窗为新主控；缺同行窗则按 `## 0.` 拉起，已有则 `send_message` 发模板 `(i)`（锁本主控 `$ANTIGRAVITY_CONVERSATION_ID`、重申 `reviews/*.md` 只读隔离与当前 `HOLD`/已批范围）。
 4. **“先新后旧”平滑移交 GPU 保活与强制归档**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知，提醒/协助用户停掉旧定时任务，并**必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应全部已退役老会话**（单换或全换皆同；严禁把退役老对话继续留在活跃列表，也严禁使用 `DeleteConversation` 删除转录），严防保活真空或双控抢卡撞车。
-5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”向用户汇报新三会话 ID 对照表、当前远端显卡与门禁状态，以及**已通过 `UpdateConversation`（`"archived": true`）完成归档**的退役旧会话 ID 清单。
+5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”汇报新三会话 ID、远端显卡与门禁状态及已 `UpdateConversation`（`"archived": true`）归档的旧会话 ID。
 
 ## 1. 角色分工、产物只读保护与工作语言
 
@@ -42,7 +42,7 @@ description: >-
 | **主控会话**（主窗口） | 保持主上下文极轻：专职收发 `send_message`、跟踪门禁、通过 `invoke_subagent` 派发检索/编码/验证子智能体、汇总结论与用户答疑 | 严禁在主上下文直接干重活（代码/文献检索、多文件读写排查、多轮本地测试及编码修改一律派子智能体，主控仅作极轻量确认）；严禁自审签发门禁；严禁编造未实测指标；严禁编辑 `reviews/*.md`（回复仅写 `*_response.md`） |
 | **编码子智能体**（`invoke_subagent`） | 负责落地代码修复、编写对抗式 `RED->GREEN` 单测、跑本地 CPU 检查（`pytest`、`--dry-run-scan-only`）与同步文档 | 严禁推送未验证的改动或直接触发远程 GPU 跑卡；严禁编辑 `reviews/*.md`（整改记录写到独立的 `*_response.md`） |
 | **独立盲审会话**（同行会话） | 保持盲审主上下文极轻，专职消息路由、维护 `reviews/*.md`（唯一写入方）与签发门禁；每个交付物（方案/代码/冒烟/全量/大纲/论文段落）均通过 `invoke_subagent` 新派 `1` 个全新零先验只读子智能体完成独立核查 | 严禁在盲审主上下文直接承担重度读文件、全仓检索或批量跑测（具体核查、对账与验证测试必须强制经 `invoke_subagent` 派零先验只读子智能体执行）；每个交付物（方案/代码/冒烟/全量/大纲/论文段落）必须每次新派 `1` 个全新零先验只读 `invoke_subagent` 评审（严禁复用旧子智能体、严禁主窗口亲自读源码跑测，否则视为无效非盲审）；严禁直接修改实现代码；严禁未经核验 `file:line` 与实测输出就轻信作者摘要 |
-| **远程 GPU 执行会话**（同行会话） | 保持主上下文轻量，只留 GPU 保活定时任务（`*/25`）、消息路由与结果汇总；具体同步、`0-GPU Pre-Sync`、冒烟/全量启动与结果回拉核验均通过 `invoke_subagent` 派发（经 `define_subagent` 定义，如 `gpu-experiment-runner`）；单格完成即全量回拉（禁攒多格），VM 满 `21.5–22h` 强制执行 `PRE_EVICTION_DRAIN` 防回收撤离 | 未收到主控转发的书面签发前严禁启动训练或评测；严禁在 `STOP & FIX` 污染目录上直接续跑；严禁在主上下文直接跑多步重型操作 |
+| **远程 GPU 执行会话**（同行会话） | 保持主上下文轻量，只留 GPU 保活定时任务（`*/25`）、消息路由与结果汇总；具体同步、`0-GPU Pre-Sync`、冒烟/全量启动与结果回拉核验均通过 `invoke_subagent` 派发（经 `define_subagent` 定义，如 `gpu-experiment-runner`）；单格完成即全量回拉（禁攒多格），VM 满 `21.5–22h` 强制执行 `PRE_EVICTION_DRAIN` 防回收撤离 | 正式/主线及大样本（`N>32`）训练评测未收到主控转发的书面签发前严禁启动，仅允许按 §5 探索小样本快测车道在闲置测试卡隔离跑非 Holdout `N<=32` 诊断，且严禁替代正式签发；严禁在 `STOP & FIX` 污染目录上直接续跑；严禁在主上下文直接跑多步重型操作 |
 
 *测试设计配合 `@skill:experiment-redline-audit`，Colab 与显存硬件执行配合 `@skill:colab-gpu-experiment-ops`。*
 
@@ -137,8 +137,8 @@ description: >-
 
 1. **四档车道分流（按规模与风险定审级，不搞一刀切）**：
    - **快车道（免盲审）**：纯 UI、文案整理或非核心单测，本地跑通直接闭环；
-   - **探索小样本快测车道（先测后评、有问题再测）**：针对闲置测试卡小规模探索（如 `N<=32` 探针、调参、变体初筛），隔离目录与探索种子、零覆盖基线/Holdout、`0 NaN/Inf` 后**直接上卡先测后评**；若未达预期就地调参再测，不等待每步前签；**仅当收敛出有效方案或明确负边界时，打包原始日志统一送盲审过关再解锁大样本（如 `N>=100/320`）**；
+   - **探索小样本快测车道（先测后评、有问题再测）**：针对闲置测试卡的非 Holdout 小规模探索，硬上限锁定 **`N<=32`**；必须保持隔离目录与探索种子、**严禁接触或读取 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁覆盖冻结基线与复用 `STOP & FIX` 污染目录**、校验 `0 NaN/Inf` 后**直接上卡先测后评**；**探索期具体数值严禁写入冻结正文**（须在独立新样本重新验证）；任何 **`N>32`** 扩跑或正式结论，必须打包原始日志送盲审先签发 **`GO_SMOKE` / `GO_FULL`** 后解锁；
    - **轻审车道（省前审）**：边界明确小补丁，跳 Stage-0，跑通 `0-compute` 直接复核；
-   - **全套双盲（必走全门禁）**：核心架构、防泄露、正式大样本主跑与统计口径改动。
+   - **全套双盲（必走全门禁）**：核心架构、防泄露、正式大样本（`N>32`）主跑与统计口径改动。
 2. **动笔前 3 秒先摸真源码参数**：出方案或派活前，先实读目标函数签名、配置字段与真实报错行号，从源头压掉因猜错参数引发的 `REVISE_PLAN` 返工轮。
 3. **三窗只管收发裁决 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控、独立盲审与实验三大主窗口严守轻量化收发与决策，代码排查、改动、核查与跑测一律 `invoke_subagent` 下沉子智能体（盲审每个交付物必新派零先验只读 `invoke_subagent`，严禁复用旧子智能体）；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力（开启新会话并确认接管后，必立即调用 `UpdateConversation` 设置 `"archived": true` 归档老会话，禁留未归档旧会话、禁 `DeleteConversation`）。

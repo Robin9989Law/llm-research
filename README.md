@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
     <img src="https://img.shields.io/badge/rules-4.3_KB_slim-0d9488?style=flat-square" alt="4.3 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-147_passed-15803d?style=flat-square" alt="147 passed" />
+    <img src="https://img.shields.io/badge/tests-148_passed-15803d?style=flat-square" alt="148 passed" />
   </p>
 
   <p>
@@ -64,7 +64,7 @@ flowchart LR
 </details>
 
 - **先开框架，六步接力不绕弯**：一启动就拉齐 **主控（`Hydrogen`） / 独立盲审（`Neon`） / 远端 GPU（`Hydrogen`）** 三会话——所有立题想法、实验范围与设计、整理后的数据、绘图方案和论文大纲，全部遵守 **“主控牵头起草 → 评审把关过线 → 才进算力/呈现用户/逐块动笔”**，彻底隔绝单窗口顺着作者瞎圆的惯性。
-- **省 Token 四档分流**：**快车道**（纯 UI/文案/非核心单测，免盲审）· **探索小样本快测车道**（闲置测试卡 `N<=32` 隔离先测后评，收敛再送盲审）· **轻审车道**（局部明确补丁，省前审）· **全套双盲**（防泄露/正式大样本主跑/统计必走全门禁）；跨会话统一只传 `commit SHA` 与 `文件:行号` 锚点。
+- **省 Token 四档分流**：**快车道**（纯 UI/文案/非核心单测，免盲审）· **探索小样本快测车道**（闲置测试卡非 Holdout `N<=32` 隔离先测后评、探索数值禁入冻结正文，收敛后 `N>32` 必经盲审签 `GO_SMOKE`/`GO_FULL`）· **轻审车道**（局部明确补丁，省前审）· **全套双盲**（防泄露/正式 `N>32` 主跑/统计必走全门禁）；跨会话统一只传 `commit SHA` 与 `文件:行号` 锚点。
 
 ---
 
@@ -122,7 +122,7 @@ flowchart LR
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`1,483 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话”。
 - **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.1` 瘦身版 `4,360 B` / `~4.3 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `55.6%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
-- **全仓单测（13 个测试模块，147 项用例）**：
+- **全仓单测（13 个测试模块，148 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```

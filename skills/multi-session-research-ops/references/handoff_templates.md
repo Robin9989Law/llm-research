@@ -145,9 +145,12 @@ payload = {
             "branches await review on HOLD, only run isolated Safe Review-Window GPU Prep "
             "(cache warmup, dummy VRAM/KV-cache probes, or already-GO-locked frozen work in "
             "a separate frozen-SHA directory; never Holdout or pending evals) and preempt on "
-            "GO_SMOKE / GO_FULL. Never launch pending-branch Smoke/Full without Coordinator "
+            "GO_SMOKE / GO_FULL. Never launch pending-branch N>32 Smoke/Full without Coordinator "
             "written Go after Blind Reviewer sign-off, and never resume over STOP & FIX "
-            "tainted artifacts. Acknowledge readiness (currently HOLD) to Coordinator via "
+            "tainted artifacts. Immediately pull every completed unit (summary*.json, "
+            "per_item*.jsonl, raw_generations*.jsonl, ckpt_lora_*, *.pt) inside that */25 "
+            "keepalive cycle and trigger PRE_EVICTION_DRAIN at vm_uptime_h >= 21.5h (22.0h "
+            "hard deadline). Acknowledge readiness (currently HOLD) to Coordinator via "
             f"send_message to {coord_id}."
         )
     }],
@@ -436,7 +439,7 @@ Reuse Guarantee:
 跨会话或子任务交接只传精确锚点（`commit SHA` / `file:line` / 实测命令与计数），严禁整段抄送源码或长日志；动笔前先花 3 秒实读真实源码参数再派活：
 
 ```text
-[ANCHOR-ONLY BRIEF] Lane: <FAST_LOCAL | LIGHT_POST_CHECK | FULL_BLIND_GATE>
+[ANCHOR-ONLY BRIEF] Lane: <FAST_LOCAL | EXPLORE_SMALL_N | LIGHT_POST_CHECK | FULL_BLIND_GATE>
 Target Anchor: `<commit_sha_or_branch>` | `<path/to/file.py>:<Lstart>-<Lend>`
 Verified Params / Config: `<exact_symbol_or_cli_flags_read_from_source>`
 Change Summary (<=3 lines): <concise_diff_intent_without_pasting_full_file>

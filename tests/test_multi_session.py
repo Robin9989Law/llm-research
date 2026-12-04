@@ -255,3 +255,30 @@ def test_handoff_templates_aligned_with_gates_prep_and_plain_chinese():
     assert "Safe Review-Window GPU Prep" in sec_d
     assert "template `(e)`" in sec_d
     assert "CONDITIONAL" in sec_d
+
+
+def test_blind_reviewer_strict_fresh_subagent_delegation_and_notes():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # Blind Reviewer strict invoke_subagent delegation & no heavy inline reads/checks
+    assert "严禁在盲审主上下文直接承担重度读文件、全仓检索或批量跑测" in skill_text
+    assert "否则视为无效非盲审" in skill_text
+    assert "全新零先验只读 `invoke_subagent`" in skill_text
+    assert "严禁复用旧子智能体" in skill_text
+    assert "UpdateConversation" in skill_text and '"archived": true' in skill_text
+    assert "从 Step 3 调起" in skill_text and "从 Stage 2 调起" not in skill_text
+    assert "重型/核心改动须先就方案文档签发 `GO_PLAN` 再写代码" in skill_text
+
+    sec_0 = _extract_section(handoff_text, "(0)")
+    sec_b = _extract_section(handoff_text, "(b)")
+    sec_i = _extract_section(handoff_text, "(i)")
+    required_phrase = (
+        "For EVERY deliverable, spawn a fresh zero-prior read-only"
+    )
+    for sec_name, sec in (("(0)", sec_0), ("(b)", sec_b), ("(i)", sec_i)):
+        assert required_phrase in sec, sec_name
+        assert "otherwise NOT blind review" in sec, sec_name
+    for sec_name, sec in (("(0)", sec_0), ("(i)", sec_i)):
+        assert "MANDATORILY delegate" in sec, sec_name
+        assert "if helpful" not in sec.lower(), sec_name

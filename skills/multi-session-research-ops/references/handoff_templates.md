@@ -78,7 +78,13 @@ payload = {
             "Use Simplified Chinese in plain, accessible language (通俗直白的简体中文大白话, "
             "reserving academic prose for final .tex writing). "
             "Enforce @skill:experiment-redline-audit and LLM-research rules: "
-            "delegate clean-slate audits via invoke_subagent on plans, pushed commit SHAs, "
+            "keep your main reviewer window strictly lightweight (message routing, gate rulings, "
+            "and reviews/*.md ledger ownership only). MANDATORILY delegate all file reading, "
+            "repo searches, git diff checks, and pytest/auditor execution to read-only "
+            "invoke_subagent(s) — NEVER perform inline multi-file sweeps or test runs in your "
+            "main window. For EVERY deliverable, spawn a fresh zero-prior read-only invoke_subagent "
+            "(never reuse prior subagent history and never inspect code/run tests inline in the "
+            "main reviewer window — otherwise NOT blind review) on plans, pushed commit SHAs, "
             "file:line diffs, and small-N smokes; be the sole writer of reviews/*.md ledgers; "
             "issue written GO_PLAN / GO_SMOKE / GO_FULL / GO_CLOSEOUT / CONDITIONAL / STOP & FIX "
             "gates using template (e) (4-question substantive sign-off + Scope Lock) and "
@@ -203,8 +209,10 @@ Post-Edit 0-GPU Verified Checks:
 - `content_manifest.set_sha256`: `<sha256_or_prefix>`
 
 Requested Decision:
-- Please audit `<commit_sha_or_doc>` directly against code & outputs in plain, accessible
-  Simplified Chinese (通俗直白的简体中文大白话) and reply using template `(e)` (4-question
+- For EVERY deliverable, spawn a fresh zero-prior read-only `invoke_subagent` (never reuse
+  prior subagent history and never inspect code/run tests inline in the main reviewer window
+  — otherwise NOT blind review) to audit `<commit_sha_or_doc>` directly against code & outputs
+  in plain, accessible Simplified Chinese (通俗直白的简体中文大白话) and reply using template `(e)` (4-question
   substantive sign-off `Q1`–`Q4` + Scope Lock) with written verdict
   (`GO_PLAN` / `GO_SMOKE` / `GO_FULL` / `GO_CLOSEOUT` / `CONDITIONAL`) or `STOP & FIX`
   (or template `(f)` `《分歧对照单》` if a 2-round deadlock triggers).
@@ -448,6 +456,6 @@ Verified State Anchor (by read-only subagent):
 - Active GPU / Cron Handover: `<account_alias / host / PID / GPU% / active_job>`
 
 Target Role Directive:
-- [To New Blind Reviewer (`gemini-4-neon-high`)]: Continue read-only audit & sole ownership of `reviews/*.md`; use plain Simplified Chinese (通俗直白的简体中文大白话) + 4-question template (e) back to `<new_coord_id>`.
+- [To New Blind Reviewer (`gemini-4-neon-high`)]: Keep main window strictly lightweight — MANDATORILY delegate file reading, `git diff` checks, and `pytest`/auditor runs to read-only `invoke_subagent`(s) (NEVER perform inline multi-file sweeps or test runs in main window). For EVERY deliverable, spawn a fresh zero-prior read-only `invoke_subagent` (never reuse prior subagent history and never inspect code/run tests inline in the main reviewer window — otherwise NOT blind review); continue sole ownership of `reviews/*.md` & plain Simplified Chinese (`通俗直白的简体中文大白话`) + 4-question template (e) back to `<new_coord_id>`.
 - [To New GPU Runner (`gemini-4-hydrogen-high`)]: Keep main context light (`invoke_subagent` for sync/checks); FIRST verify running remote job & register `*/25` keepalive, THEN ack `<new_coord_id>` so legacy crons in `<old_gpu_id>` can be safely retired. Keep pending branches on `HOLD`.
 ```

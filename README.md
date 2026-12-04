@@ -8,13 +8,13 @@
     <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
-    <img src="https://img.shields.io/badge/rules-3.8_KB_slim-0d9488?style=flat-square" alt="3.8 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-129_passed-15803d?style=flat-square" alt="129 passed" />
+    <img src="https://img.shields.io/badge/rules-4.1_KB_slim-0d9488?style=flat-square" alt="4.1 KB slim rules" />
+    <img src="https://img.shields.io/badge/tests-130_passed-15803d?style=flat-square" alt="130 passed" />
   </p>
 
   <p>
     <a href="#-为什么做它四大核心理念">核心理念</a> ·
-    <a href="#-三会话闭环与四阶段流水线">闭环架构</a> ·
+    <a href="#-三会话闭环与六步科研流程">闭环架构</a> ·
     <a href="#-可视化与科研绘图双体系">可视化与绘图</a> ·
     <a href="#-六大按需技能">六大技能</a> ·
     <a href="#-五枚零依赖体检脚本">体检脚本</a> ·
@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> **轻量高信噪设计（`v0.12.1`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `3,859 B`，**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
+> **轻量高信噪设计（`v0.12.1`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `4,209 B`（`~4.1 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
 ---
 
@@ -42,7 +42,7 @@
 
 ---
 
-## 🔄 三会话闭环与四阶段流水线
+## 🔄 三会话闭环与六步科研流程
 
 <div align="center">
   <img src="assets/architecture.jpg" alt="llm-research 机制结构图" width="960" />
@@ -121,8 +121,8 @@ flowchart LR
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`1,483 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话”。
-- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.12.1` 瘦身版 `3,859 B`）**：随插件开关启停，相比早期 `~10 KB` 版本缩减 `60.7%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
-- **全仓单测（12 个测试模块，129 项用例）**：
+- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.12.1` 瘦身版 `4,209 B` / `~4.1 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `57.2%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
+- **全仓单测（12 个测试模块，130 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```
@@ -177,7 +177,7 @@ python3 ~/.gemini/config/plugins/llm-research/skills/research-novelty-and-framin
 
 # 2. 数据与盲测隔离：检查 train/dev/test 无重叠，并核查 Holdout 封存账本零污染
 python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_dataset.py \
-  --splits data/train.jsonl data/dev.jsonl --check-holdout --holdout-ledger .research/holdout_access.jsonl
+  --splits data/train.jsonl data/dev.jsonl --check-holdout --dataset-file data/holdout.jsonl --holdout-ledger .research/holdout_access.jsonl
 
 # 3. 统计红线：做 0 算力零假设假阳性检验；出总表前做按 item_id 分层的聚类 Bootstrap
 python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_stats.py null-check --help

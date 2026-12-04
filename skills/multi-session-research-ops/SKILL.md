@@ -17,7 +17,7 @@ description: >-
 1. **先查重再去创建（`ListConversations`）**：在创建同行会话前，当 `$ANTIGRAVITY_PROJECT_ID` 非空时携带 `"projectId": "$ANTIGRAVITY_PROJECT_ID"` 调用 `ListConversations`（独立窗口不传 `projectId`；固定传 `"includeArchived": false`），避免恢复项目时重复拉起评审或实验标签页。
 2. **锁定主控窗口（`$ANTIGRAVITY_CONVERSATION_ID`）**：立即将当前主窗口定为 **轻量化消息收发与总调度枢纽**（专职收发 `send_message`、跟踪门禁、通过 `invoke_subagent` 派发干活子智能体并向用户大白话答疑，禁止在主上下文亲自承接重型读写排查），默认使用 **Hydrogen High**（`gemini-4-hydrogen-high`；若当前处于其他模型，开跑前提示用户在界面右上角切回该模型）。可选通过 `UpdateConversation` 设置 `title` 与 `tags` 便于识别。
 3. **拉起两个同行会话（`CreateConversation`）**：调用 `CreateConversation`，传入 `"projectId": "$ANTIGRAVITY_PROJECT_ID"`（非空时）、`title`、`model`、`tags` 及包含主控 `$ANTIGRAVITY_CONVERSATION_ID` 的初始 `prompt`（`[{"text": "..."}]`），并记下返回的两个 `conversation.id`：
-   - **独立盲审会话（`评审会话`）**：使用 `"model": "gemini-4-neon-high"`（**Neon High**）；负责对抗式 `LLM-research` 审查、维护 `reviews/` 台账以及签发 `STOP & FIX` / `GO` 门禁。
+   - **独立盲审会话（`评审会话`）**：使用 `"model": "gemini-4-neon-high"`（**Neon High**）；负责对抗式 `LLM-research` 审查、维护 `reviews/` 台账以及签发 `STOP & FIX` / `GO` 门禁（主窗口极轻，每个交付物必须新派 `1` 个全新零先验只读 `invoke_subagent` 评审，严禁复用旧子智能体或主窗亲自读码跑测）。
    - **远程 GPU 执行会话（`实验会话`）**：使用 `"model": "gemini-4-hydrogen-high"`（**Hydrogen High**）；负责显卡申请与保活（`@skill:colab-gpu-experiment-ops`）、干净 `commit SHA` 同步、先冒烟后全量与原子 `.jsonl` 续跑，并严格服从 `HOLD` 指令。
 4. **沙盒重放规则**：若终端沙盒拦截本地回环请求（出现连接被拒、`"Port ... not allowed for HTTP"` 或 HTTP 403），仅针对该 `curl` 命令在沙盒外重跑一次。
 
@@ -28,7 +28,7 @@ description: >-
 1. **识别现存会话（`ListConversations`）**：调用 `ListConversations`（规则同上），自动盘点当前项目现存未归档窗口，区分**待退役旧三会话**与用户**已手动新开（或需自动 `CreateConversation` 新建）的同行窗口**（评审必须为 `gemini-4-neon-high`；GPU 执行为 `gemini-4-hydrogen-high`），绝不重复拉起多余标签页。
 2. **只读子智能体提取锚点（保主控极轻）**：仅派发 `1` 个只读 `invoke_subagent` 提取当前工程最新 `commit SHA`、最近 `reviews/*.md` 裁决、`.research/`（`holdout_access.jsonl`、`precompute_manifest.json`、`anomaly_log.md`）以及旧三会话末尾进度与仍在跑的定时/GPU 任务清单，浓缩为模板 `(h)` 锚点交接单回传主控。
 3. **绑定并唤醒新同行（`CreateConversation` / `send_message`）**：把本主控窗口标注为新协调枢纽；若目标新评审/新 GPU 窗口尚未建立则按 `## 0.` 模板拉起，若已存在则直接用 `send_message` 发送模板 `(i)` 的岗位激活＋锚点交接单（锁定本主控 `$ANTIGRAVITY_CONVERSATION_ID`、重申 `reviews/*.md` 只读隔离及当前 `HOLD` / 已批范围）。
-4. **“先新后旧”平滑移交 GPU 保活**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知并提醒/协助用户停掉旧定时任务与归档旧三窗口，严防保活真空或双控抢卡撞车。
+4. **“先新后旧”平滑移交 GPU 保活**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知，提醒/协助用户停掉旧定时任务，并可通过 `UpdateConversation`（`"archived": true`）归档退役旧同行窗口，严防保活真空或双控抢卡撞车。
 5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”向用户汇报新三会话 ID 对照表、当前远端显卡与门禁状态，以及可安全关闭/归档的旧会话 ID 列表。
 
 ## 1. 角色分工、产物只读保护与工作语言
@@ -40,7 +40,7 @@ description: >-
 | :--- | :--- | :--- |
 | **主控会话**（主窗口） | 保持主上下文极轻：专职收发 `send_message`、跟踪门禁、通过 `invoke_subagent` 派发检索/编码/验证子智能体、汇总结论与用户答疑 | 严禁在主上下文直接干重活（代码/文献检索、多文件读写排查、多轮本地测试及编码修改一律派子智能体，主控仅作极轻量确认）；严禁自审签发门禁；严禁编造未实测指标；严禁编辑 `reviews/*.md`（回复仅写 `*_response.md`） |
 | **编码子智能体**（`invoke_subagent`） | 负责落地代码修复、编写对抗式 `RED->GREEN` 单测、跑本地 CPU 检查（`pytest`、`--dry-run-scan-only`）与同步文档 | 严禁推送未验证的改动或直接触发远程 GPU 跑卡；严禁编辑 `reviews/*.md`（整改记录写到独立的 `*_response.md`） |
-| **独立盲审会话**（同行会话） | 通过 `invoke_subagent` 拉起零历史负担的 `LLM-research` 审计，核查方案、已推送 `commit SHA` 的改动、小样本冒烟与全量结果；是 `reviews/*.md` 的唯一写入方 | 严禁直接修改实现代码；严禁未经核验 `file:line` 与实测输出就轻信作者摘要 |
+| **独立盲审会话**（同行会话） | 保持盲审主上下文极轻，专职消息路由、维护 `reviews/*.md`（唯一写入方）与签发门禁；每个交付物（方案/代码/冒烟/全量/大纲/论文段落）均通过 `invoke_subagent` 新派 `1` 个全新零先验只读子智能体完成独立核查 | 严禁在盲审主上下文直接承担重度读文件、全仓检索或批量跑测（具体核查、对账与验证测试必须强制经 `invoke_subagent` 派零先验只读子智能体执行）；每个交付物（方案/代码/冒烟/全量/大纲/论文段落）必须每次新派 `1` 个全新零先验只读 `invoke_subagent` 评审（严禁复用旧子智能体、严禁主窗口亲自读源码跑测，否则视为无效非盲审）；严禁直接修改实现代码；严禁未经核验 `file:line` 与实测输出就轻信作者摘要 |
 | **远程 GPU 执行会话**（同行会话） | 保持主上下文轻量，只留 GPU 保活定时任务（`*/25`）、消息路由与结果汇总；具体同步、`0-GPU Pre-Sync`、冒烟/全量启动与结果回拉核验均通过 `invoke_subagent` 派发（经 `define_subagent` 定义，如 `gpu-experiment-runner`） | 未收到主控转发的书面签发前严禁启动训练或评测；严禁在 `STOP & FIX` 污染目录上直接续跑；严禁在主上下文直接跑多步重型操作 |
 
 *测试设计配合 `@skill:experiment-redline-audit`，Colab 与显存硬件执行配合 `@skill:colab-gpu-experiment-ops`。*
@@ -60,7 +60,7 @@ description: >-
    - 先按 `## 0.` 启动完整三会话闭环；用户在 **主控窗口** 说出初步研究想法，主控整理背景后转交 **独立盲审会话**。
    - **独立盲审会话** 严格启用 `@skill:research-novelty-and-framing-audit` 执行“先查后断”、近邻原文比对、六问机制边界、零数值初筛与反向证伪分析，判定是否值得推进。
 2. **Step 2 — 范围与实验设计（主控定“做与不做” + 出方案 → 评审签 `GO_PLAN` → 进实验会话）**：
-   - 主控先与用户敲定清晰的范围边界（**做什么、明确不做什么**），再派子智能体起草完整实验设计方案（`docs/...`），并随编码与本地 `0-compute` 检查（`pytest`、`--dry-run-scan-only --seed <smoke_seed>`、`--cpu-mock-smoke`）提交干净 `commit SHA`（附 `eval_manifest.set_sha256`、`content_manifest.set_sha256`）给评审。
+   - 主控先与用户敲定清晰的范围边界（**做什么、明确不做什么**），再派子智能体起草完整实验设计方案（`docs/...`）。**重型/核心改动须先就方案文档签发 `GO_PLAN` 再写代码，随后再将代码与 `0-compute` 验证**（`pytest`、`--dry-run-scan-only --seed <smoke_seed>`、`--cpu-mock-smoke`）连同干净 `commit SHA`（附 `eval_manifest.set_sha256`、`content_manifest.set_sha256`）送审预核。
    - 仅当评审针对方案与代码签发 4 问齐全的 **`GO_PLAN`**（及代码预审通过）后，才交由 **GPU 实验会话** 进入同步与上卡流程。
 3. **Step 3 — 实验过程三方循环（主控 ↔ 评审 ↔ 实验）**：
    - **等待期与 `0-GPU Pre-Sync`**：待审分支保持 **`HOLD`**，先做 **`0-GPU Pre-Sync`**（`git pull --ff-only` 或 `git archive` 一致性同步，跑通远端 `pytest` 与 `--dry-run-scan-only`）。若远程显卡就绪，按 **评审等待期防显卡空转** 执行安全准备：① **缓存预热**（权重/分词器本地 `cache`）；② **硬件探针**（虚拟/公开输入测峰值显存 `<= 0.88 * VRAM`、KV-cache 与 OOM 减半，严禁碰 Holdout）；③ **已获批冻结任务**（仅限处于 `GO`-locked 冻结状态、与待审分支零依赖冲突的独立上游/基线，且 **必须在检出至 `GO`-locked 冻结 commit SHA 的独立隔离目录中执行**，或先以 `git diff <frozen_sha> <commit_sha>` 证明 loader/util/config 零共享改动）。严禁跑未批分支冒烟/全量、严禁碰 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁在 `STOP & FIX` 目录续跑；收到 `GO_SMOKE` / `GO_FULL` 后立即抢占切回 `P0` 主线，若长等无安全任务可做按 `@skill:colab-gpu-experiment-ops` 停掉临时 `40GB` `A100` 止损 `CU`。
@@ -121,7 +121,7 @@ description: >-
 
 ## 4. 算力优先调度、并行子智能体派发与等待期静默
 
-当远程 GPU 节点已就位且待审分支处于等待评审状态（未批分支 `HOLD`）时，**不要让显卡被动空等**：从 Stage 2 调起 **评审等待期防显卡空转** 任务（模型/分词器缓存预热、虚拟输入显存/KV-cache/吞吐硬件探针，或处于 `GO`-locked 冻结状态、使用独立隔离目录且零接触 Holdout 的上游资产/解耦基线），同时请评审会话 **优先签发阻塞卡点的 `commit SHA` 代码或冒烟门禁**，非阻塞事后审计报告靠后处理。一旦评审签发 `GO_SMOKE` / `GO_FULL`，待当前原子批次收尾后立即抢占切换给 `P0` 主线已批实验；若长等待期间没有安全准备工作可做，按 `@skill:colab-gpu-experiment-ops` 释放临时兜底卡（如 `40GB` A100）止损 `CU`。在主控正全力推进或疏通算力门禁期间，评审会话进入 **静默等待模式**：先把完成的非阻塞文档或收尾报告存盘在 `reviews/` 本地，等阻塞算力门禁打通后再发送，避免打断主控当前上下文。
+当远程 GPU 节点已就位且待审分支处于等待评审状态（未批分支 `HOLD`）时，**不要让显卡被动空等**：从 Step 3 调起 **评审等待期防显卡空转** 任务（模型/分词器缓存预热、虚拟输入显存/KV-cache/吞吐硬件探针，或处于 `GO`-locked 冻结状态、使用独立隔离目录且零接触 Holdout 的上游资产/解耦基线），同时请评审会话 **优先签发阻塞卡点的 `commit SHA` 代码或冒烟门禁**，非阻塞事后审计报告靠后处理。一旦评审签发 `GO_SMOKE` / `GO_FULL`，待当前原子批次收尾后立即抢占切换给 `P0` 主线已批实验；若长等待期间没有安全准备工作可做，按 `@skill:colab-gpu-experiment-ops` 释放临时兜底卡（如 `40GB` A100）止损 `CU`。在主控正全力推进或疏通算力门禁期间，评审会话进入 **静默等待模式**：先把完成的非阻塞文档或收尾报告存盘在 `reviews/` 本地，等阻塞算力门禁打通后再发送，避免打断主控当前上下文。
 
 ### 优先级并行子智能体派发
 
@@ -138,4 +138,4 @@ description: >-
    - **轻审车道（省前审）**：边界明确的小补丁或局部修 Bug，跳过 Stage-0 方案锁，改完跑通 `0-compute` 验证后直接送复核；
    - **全套双盲（必走全门禁）**：核心架构、防泄露、GPU 烧钱主跑与统计口径改动，必须走完 Stage-0 `GO_PLAN` 与全套门禁终审。
 2. **动笔前 3 秒先摸真源码参数**：出方案或派活前，先实读目标函数签名、配置字段与真实报错行号，从源头压掉因猜错参数引发的 `REVISE_PLAN` 返工轮。
-3. **主控只管收发调度 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控窗口严守轻量化收发与决策，代码排查、改动与跑测一律 `invoke_subagent` 下沉子智能体；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。
+3. **三窗只管收发裁决 ＋ 只传锚点不抄全文 ＋ 轻活轻模型**：主控、独立盲审与实验三大主窗口严守轻量化收发与决策，代码排查、改动、核查与跑测一律 `invoke_subagent` 下沉子智能体（盲审每个交付物必新派零先验只读 `invoke_subagent`，严禁复用旧子智能体）；跨会话与子任务交接统一用模板 `(h)` 只传 `commit SHA` / `文件:行号` / 实测命令与计数，不粘贴整文件或长日志；只读核查优先派发轻模型；主会话接近 ~150k Token 时主动 `/compact` 或切新窗接力。

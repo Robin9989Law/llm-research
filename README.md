@@ -19,6 +19,7 @@
     <a href="#-六大按需技能">六大技能</a> ·
     <a href="#-五枚零依赖体检脚本">体检脚本</a> ·
     <a href="#-一分钟安装与升级">快速安装</a> ·
+    <a href="#-手把手实战教程从开题到投稿一步不踩坑">实战教程</a> ·
     <a href="#-开源协议与第三方署名">开源协议</a>
   </p>
 </div>
@@ -143,6 +144,54 @@ bash ./scripts/install.sh
 > [!TIP]
 > - **升级后热刷新看板**：若在已打开的 Antigravity 窗口中升级本插件，请在 **MCP Servers** 设置页刷新重连 `llm-research_dashboard`。
 > - **纯工程项目一键静默**：非科研仓库如需临时屏蔽全部科研规则与技能注入，运行 `agy plugin disable llm-research`（恢复用 `agy plugin enable llm-research`）。
+> - **IDE / 桌面端 vs `agy` CLI 兼容**：规则、`6` 个技能、`5` 枚体检脚本与全局钩子在 **Antigravity 2.0 / IDE 与 `agy` CLI 下完全通用**；差异仅在于 `agy` CLI 终端不渲染图形网页版看板，调用 `open_research_dashboard` 时自动返回 `3` 行中文摘要＋结构化 JSON（多窗口并行盯卡也推荐在 Antigravity 2.0 / IDE 下使用）。
+
+---
+
+## 📖 手把手实战教程：从开题到投稿一步不踩坑
+
+平时**直接按正常节奏写代码、做实验**，只在下面几个关键节点对 AI 说一句自然语言（或跑对应脚本），插件就会自动按阶段接入：
+
+### 第一步：直接复制这些日常口令使唤助手（6 个高频场景）
+
+| 你现在在干嘛 | 直接跟 AI 说这句话（按需改关键词即可） | 背后自动触发什么保障 |
+| :--- | :--- | :--- |
+| **1. 找选题 / 读论文** | “帮我调研 `XXX` 方向，按**先查后断**原则搜近 24 个月撞车文献，出精读卡并做逻辑体检” | 强制先查原文再评价，输出危险撞车表与 6 问机制边界，防虚弱伪创新 |
+| **2. 启动三会话协作** | “按 `multi-session-research-ops` 为本项目拉起**主控 / 盲审 / 实验**三会话闭环” | 主控（`Hydrogen`）只管调度派子 Agent；盲审（`Neon`）只读 `reviews/` 查漏洞；GPU 会话盯卡 |
+| **3. 会话太长想换新窗** | 在新主控窗口直接说：**“更换所有会话”** | 自动 `ListConversations`、派子任务提取最新锚点，先接通 `*/25` 显卡保活再退役旧窗口 |
+| **4. 烧大卡前查防泄露** | “跑一下 `0` 算力红线检查，确认数据零泄露、统计功效与双极点零假设全部通过再申请 `GO_SMOKE`” | 用反例测试先堵死泄露、截断和稻草人基线，再花钱开 A100/H100 |
+| **5. 随时看一眼全局进度** | “打开科研看板”（或点击右上角辅助栏 `+` → **科研看板**） | 弹出 4 阶段 × 12 里程碑交付状态、预计算指纹矩阵与 Holdout 安全状态 |
+| **6. 实验定型后写稿返修** | “实验已收敛，按论文写作技能润色 `Method / Results`，并在投稿前跑 `3` 路模拟审稿” | 禁止粉饰弱结果，用 `audit_paper.py` 锁死 `.tex` 宏与字体，用 `audit_rebuttal.py` 打包返修 |
+
+### 第二步：五个关键关口自己就能跑的体检命令示例
+
+```bash
+# 1. 开题：校验精读卡是否真实标注到原文页码与图表公式
+python3 ~/.gemini/config/plugins/llm-research/skills/research-novelty-and-framing-audit/scripts/audit_paper_card.py \
+  --note literature/paper_card_01.md --mode page-grounded --strict
+
+# 2. 数据与盲测隔离：检查 train/dev/test 无重叠，并核查 Holdout 封存账本零污染
+python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_dataset.py \
+  --splits data/train.jsonl data/dev.jsonl --check-holdout --holdout-ledger .research/holdout_access.jsonl
+
+# 3. 统计红线：做 0 算力零假设假阳性检验；出总表前做按 item_id 分层的聚类 Bootstrap
+python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_stats.py null-check --help
+python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_stats.py cluster-bootstrap --help
+
+# 4. 论文与插图：从 metrics.json 自动生成 .tex 宏防抄错，并审计绘图脚本与矢量字号
+python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_paper.py tex-sync --help
+python3 ~/.gemini/config/plugins/llm-research/skills/experiment-redline-audit/scripts/audit_paper.py fig-lint --py-files scripts/plot_main.py --strict
+
+# 5. 投稿返修：核验正文与回应信中 \revtext 修改摘录逐字一致、数量不漏条
+python3 ~/.gemini/config/plugins/llm-research/skills/mock-review-and-rebuttal/scripts/audit_rebuttal.py --help
+```
+
+### 第三步：已经在跑半路的老项目怎么无痛接入？
+
+如果你的项目已经运行到一半（根目录散着 `src/`、`tests/`、`scripts/`、`experiments/`、`outputs/`、`reviews/`），**千万不要在三会话并发跑卡中途强行大规模搬文件夹**：
+1. **保持原有目录继续跑**：`v0.12.1` 不设强制目录检查，现有目录不会报错打断你；
+2. **只先立住两根地基**：① 把真正的盲测评估登记到 `.research/holdout_access.jsonl`；② 坚持盲审写 `reviews/*.md`（只读）、整改回复另写 `*_response.md`；
+3. **等闲置窗口期再参考整理**：需要规整文件夹或开新仓库时，按需对照 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) 整理即可。
 
 ---
 

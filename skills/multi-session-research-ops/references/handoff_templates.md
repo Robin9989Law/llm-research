@@ -427,3 +427,27 @@ Change Summary (<=3 lines): <concise_diff_intent_without_pasting_full_file>
 Post-Edit Check Cmd & Count: `<exact_cmd>` -> `<passed>/<total> passed, <failed> failed, <skipped> skipped`
 Next Action / Gate: <local_closeout | post_fix_review | Stage_N_gate>
 ```
+
+---
+
+## (i) 全会话平滑换窗接力模板 (Session Rotation Handoff)
+
+用于用户在新主控窗口发出 `"更换所有会话"` 时，派只读子智能体收敛交接锚点并向新盲审/新 GPU 执行会话发送接管指令（仅使用 ```` ```text ```` 代码块，严守 `bash`/`python` 围栏计数不变量）：
+
+```text
+[SESSION ROTATION HANDOFF] Project: `<project_name>` | New Coordinator: `<new_coord_id>`
+Retired Legacy Sessions (待接管确认后归档):
+- Old Coordinator: `<old_coord_id>`
+- Old Blind Reviewer: `<old_reviewer_id>`
+- Old GPU Runner: `<old_gpu_id>`
+
+Verified State Anchor (by read-only subagent):
+- Pinned Commit SHA: `<commit_sha>` on `<branch>`
+- Latest Blind Review & Verdict: `<reviews/YYYY-MM-DD_*.md>` -> `<GO_* | CONDITIONAL | STOP & FIX | HOLD>`
+- Holdout & Anomaly Status: `.research/holdout_access.jsonl` (`<CLEAN|...>`) | `.research/anomaly_log.md` (`<open_issues_or_none>`)
+- Active GPU / Cron Handover: `<account_alias / host / PID / GPU% / active_job>`
+
+Target Role Directive:
+- [To New Blind Reviewer (`gemini-4-neon-high`)]: Continue read-only audit & sole ownership of `reviews/*.md`; use plain Simplified Chinese (通俗直白的简体中文大白话) + 4-question template (e) back to `<new_coord_id>`.
+- [To New GPU Runner (`gemini-4-hydrogen-high`)]: Keep main context light (`invoke_subagent` for sync/checks); FIRST verify running remote job & register `*/25` keepalive, THEN ack `<new_coord_id>` so legacy crons in `<old_gpu_id>` can be safely retired. Keep pending branches on `HOLD`.
+```

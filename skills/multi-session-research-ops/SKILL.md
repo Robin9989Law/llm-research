@@ -1,7 +1,7 @@
 ---
 name: multi-session-research-ops
 description: >-
-  编排主控、独立盲审与 GPU 执行三会话闭环科研：通过 send_message 严格执行门禁审查、快/轻/全三档分流、HOLD/STOP & FIX 止损恢复与省 Token 锚点交接，杜绝自审与盲目烧卡。
+  编排主控、独立盲审与 GPU 执行三会话闭环科研：支持一键更换全部新会话平滑接力、send_message 门禁审查、快/轻/全三档分流、HOLD/STOP & FIX 止损恢复与省 Token 锚点交接。
 ---
 
 # 三会话闭环科研编排
@@ -20,6 +20,16 @@ description: >-
    - **独立盲审会话（`评审会话`）**：使用 `"model": "gemini-4-neon-high"`（**Neon High**）；负责对抗式 `LLM-research` 审查、维护 `reviews/` 台账以及签发 `STOP & FIX` / `GO` 门禁。
    - **远程 GPU 执行会话（`实验会话`）**：使用 `"model": "gemini-4-hydrogen-high"`（**Hydrogen High**）；负责显卡申请与保活（`@skill:colab-gpu-experiment-ops`）、干净 `commit SHA` 同步、先冒烟后全量与原子 `.jsonl` 续跑，并严格服从 `HOLD` 指令。
 4. **沙盒重放规则**：若终端沙盒拦截本地回环请求（出现连接被拒、`"Port ... not allowed for HTTP"` 或 HTTP 403），仅针对该 `curl` 命令在沙盒外重跑一次。
+
+### 一键更换全部新会话接力协议（用户指令：`"更换所有会话"` / `"全部换新会话"`）
+
+当用户在新主控窗口发出 **“更换所有会话”**（或等价换窗接力命令）时，主控**不得**直接大量读仓或手写总结，立即按以下 `5` 步自动完成平滑接管：
+
+1. **识别现存会话（`ListConversations`）**：调用 `ListConversations`（规则同上），自动盘点当前项目现存未归档窗口，区分**待退役旧三会话**与用户**已手动新开（或需自动 `CreateConversation` 新建）的同行窗口**（评审必须为 `gemini-4-neon-high`；GPU 执行为 `gemini-4-hydrogen-high`），绝不重复拉起多余标签页。
+2. **只读子智能体提取锚点（保主控极轻）**：仅派发 `1` 个只读 `invoke_subagent` 提取当前工程最新 `commit SHA`、最近 `reviews/*.md` 裁决、`.research/`（`holdout_access.jsonl`、`precompute_manifest.json`、`anomaly_log.md`）以及旧三会话末尾进度与仍在跑的定时/GPU 任务清单，浓缩为模板 `(h)` 锚点交接单回传主控。
+3. **绑定并唤醒新同行（`CreateConversation` / `send_message`）**：把本主控窗口标注为新协调枢纽；若目标新评审/新 GPU 窗口尚未建立则按 `## 0.` 模板拉起，若已存在则直接用 `send_message` 发送模板 `(i)` 的岗位激活＋锚点交接单（锁定本主控 `$ANTIGRAVITY_CONVERSATION_ID`、重申 `reviews/*.md` 只读隔离及当前 `HOLD` / 已批范围）。
+4. **“先新后旧”平滑移交 GPU 保活**：**必须先等新 GPU 执行会话确认接管远端卡运行态并重建 `*/25` 守护定时任务回执后**，主控才向旧会话发出退役收尾通知并提醒/协助用户停掉旧定时任务与归档旧三窗口，严防保活真空或双控抢卡撞车。
+5. **回传接管结果**：主控用“三成关键数据 ＋ 七成大白话”向用户汇报新三会话 ID 对照表、当前远端显卡与门禁状态，以及可安全关闭/归档的旧会话 ID 列表。
 
 ## 1. 角色分工、产物只读保护与工作语言
 

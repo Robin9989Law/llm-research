@@ -156,6 +156,12 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     assert "保持主上下文极轻" in skill_text
     assert "专职收发 `send_message`" in skill_text
     assert "严禁在主上下文直接干重活" in skill_text
+    # One-click full session rotation handoff protocol
+    assert "更换所有会话" in skill_text
+    assert "先新后旧" in skill_text
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+    assert "[SESSION ROTATION HANDOFF]" in handoff_text
+    assert "*/25" in handoff_text
     assert "scope_locked" in skill_text
     assert "required_claim_disclosure" in skill_text
     assert "继续推进" in skill_text and "尽快" in skill_text

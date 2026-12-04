@@ -329,3 +329,37 @@ def test_mandatory_archive_on_new_session_across_skill_templates_and_rules():
     assert "归档老会话" in rules_text
     assert "禁留未归档旧会话" in rules_text
     assert "DeleteConversation" in rules_text
+
+
+def test_colab_per_unit_pullback_and_pre_eviction_drain_rules():
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+
+    # Single-unit immediate full pull-back (forbid batching multiple cells)
+    for token in (
+        "单格/单元完即全量拉回",
+        "严禁攒多格再拉",
+        "summary*.json",
+        "per_item*.jsonl",
+        "raw_generations*.jsonl",
+        "ckpt_lora_*",
+        "*.pt",
+    ):
+        assert token in colab_text, token
+
+    # VM uptime tracking + 21.5-22.0h PRE_EVICTION_DRAIN
+    for token in (
+        "/proc/uptime",
+        "vm_uptime_h",
+        "PRE_EVICTION_DRAIN",
+        "21.5",
+        "22.0",
+        "23.0h",
+        "pruned",
+    ):
+        assert token in colab_text, token
+
+    # Concise alignment in multi-session-research-ops/SKILL.md
+    assert "单格完成即全量回拉（禁攒多格）" in skill_text
+    assert "21.5–22h" in skill_text
+    assert "PRE_EVICTION_DRAIN" in skill_text

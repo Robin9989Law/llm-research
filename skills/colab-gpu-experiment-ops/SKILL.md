@@ -1,7 +1,7 @@
 ---
 name: colab-gpu-experiment-ops
 description: >-
-  执行 LLM-research 多账号 Google Colab GPU 实验流：含 G4/A100/H100 调度、>=80% 利用率调优、25 分钟保活、24 小时防回收备份、跨会话交接及评审等待期可复用指纹预计算。适用于远程跑卡、监控与交接。
+  执行 LLM-research 多账号 Google Colab GPU 实验流：含 G4/A100/H100 调度、>=80% 利用率调优、CPU/GPU 异步叠跑与闲置卡共享缓存并行快测、25 分钟保活、24 小时防回收备份及跨会话交接。适用于远程跑卡、监控与交接。
 ---
 
 # Colab 显卡与实验执行操作手册
@@ -81,8 +81,28 @@ description: >-
    - 严禁在等待期偷跑 Holdout 评测或未过审分支评估；一旦 `GO_SMOKE` / `GO_FULL` 到达，立即优雅结束当前原子批次并马上切回 `P0` 主线实验；
    - 若等待时间很长且已无安全的预计算可跑，立即停掉临时兜底卡（如 `40GB` `A100`）止损 CU。
 
+## 4.1 闲置测试卡：共享缓存与多方案并行快测（Shared-Cache Fast Prototyping）
+
+当拥有独立测试卡（或主线与测试卡分工隔离）且处于小规模探索阶段（配合 `@skill:multi-session-research-ops`“先测后评、有问题再测”）时，优先用**共享底座缓存 + 隔离变体队列**加速试错：
+
+1. **只读共享重资产缓存，只算增量部分**：
+   - 固定小样本探索种子（如 `seed=1042`）、题目切分、本地模型权重缓存、目标侧适配器（如已收敛 `LoRA_B`）、已校准投影/映射器权重（如 `mappers_cal2048/*.pt`）以及冻结基线小样本预测全部以**只读**方式跨方案共享；
+   - 每个新候选方案只训练或运行差异模块（如不同辅助损失权重、注入层位或表示空间），避免重复花费数十分钟重算共享部分。
+2. **严格目录与溯源隔离，禁止覆盖基线**：
+   - 每个方案必须写入独立的隔离变体目录或带参数后缀的 checkpoint 目录，并绑定 `src_ckpt_dir` / 变体指纹到结果行与元数据；即使共用同一父级 `--out-dir` 复用共享产物，也绝不得混写或覆写基线 `.jsonl` 与汇总表。
+3. **显存预算评估后的并行 / 连续流水线调度**：
+   - 并发前先查单路实际峰值显存与剩余显存：若多路轻量任务（如仅加载单个源端小模型做写时训练或特征探针）各自显存之和留有安全余量（合计 `<= 0.85 * VRAM` 且端口/输出路径完全隔离），可同卡并发执行；
+   - 若联合评测阶段需同时常驻双模型或批解码高水位（单路已 `> 50% VRAM`），则切为“轻量训练可先并/连跑、联合评测高显存队列顺序共享同一套常驻缓存”的零空转流水线，避免双进程互挤触发 OOM。
+4. **“有问题直接再测”诊断闭环**：
+   - 小样本快测若发现指标未起跳或探针呈中间截断（如仅隐状态写入但 K/V 未写入、辅助损失降幅微弱），优先结合探针读数直接调整超参/挂点空间发起下一组配对小样本对比，收敛出清晰结论后再统一打包送独立盲审复核。
+5. **CPU 与 GPU 阶段解耦、释放显存与异步叠跑（不要让 GPU 在纯 CPU 阶段干等）**：
+   - **进入长耗时 CPU 阶段前必清光 GPU**：凡脚本包含“GPU 抽特征/前向推理 -> 移至 CPU 跑长耗时回归、MLP、Bootstrap 或置换检验”，一旦张量拷贝回 CPU 内存，**必须立即 `del` 模型/优化器/映射器引用并执行 `gc.collect(); torch.cuda.empty_cache()`**，把 GPU 显存降回 `~0 MiB`，严禁在几十分钟 CPU 循环期间死占几十 GB 显存；
+   - **能并行尽量叠跑，拒绝无意义串行排队**：只要前序任务切入纯 CPU 阶段且显卡利用率归零、空闲显存满足要求，调度方**必须主动并发起下一路纯 GPU 任务**（如单端 `--train-a-only` 训练、缓存推理或独立 `N=32` 评测），不要等 CPU 拟合全跑完才按顺序启动下一项 GPU 任务；
+   - **CPU 限核防饥饿 + 探索模式降采样**：CPU 重负载与 GPU 训练同机叠跑时，必须为 CPU 进程设置线程上限（如 `--cpu-threads`、`OMP_NUM_THREADS` / `MKL_NUM_THREADS` / `torch.set_num_threads` 保留核心余量给 DataLoader 与 Python 主循环），避免 `4800%` 满核拖慢 GPU 吞吐；小样本探索阶段优先配合轻量开关（如降低置换次数、跳过重型控制组重算），把诊断耗时从数十分钟压缩至数分钟。
+
 ## 5. 保活、24 小时防回收备份与无损换窗交接
 
-1. **强制 25 分钟保活巡检**：接管或新开 Colab 运行时后，立即建一个 `*/25 * * * *` `IsDaemon=true` 定时任务做约 2 秒轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` 矩阵乘 + 检查日志与进程，自动拉回新产出的 `summary*.json` 与 `per_item*.jsonl`）。全部结果本地校验落盘后停卡并 `manage_task(Action="kill")` 取消守护任务。
-2. **24 小时防回收提前备份**：在接近 24 小时强制回收前或换卡前，提前拉回所有 `per_item*.jsonl`、`raw_generations.jsonl`、`summary*.json`、拟合好的 `*.pt` / LoRA 权重包及代码快照（`/tmp/*_sync.tar.gz`）。
-3. **无损跨会话交接**：上下文变重时，在 `scratch/` 写清完整交接单（含在线显卡、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单），用 `CreateConversation`（GPU 会话用 `"model": "gemini-4-hydrogen-high"`）起新会话接管保活与首轮探针，通过 `send_message` 通知同行/盲审会话，确认接替会话 `RUN_STATE_RUNNING` 且新守护任务已生效后，再停掉旧定时任务，并**必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应老会话**（严禁留存未归档老会话，也严禁调用 `DeleteConversation`）。
+1. **强制 25 分钟保活巡检与 VM 开机计时**：接管或新开 Colab 运行时后，立即用 `/proc/uptime`（或 `uptime -s`）记录 VM 真实已运行时长 `vm_uptime_h`（**严禁**只按当前 `PID` 运行时间误判 VM 剩余寿命！），并立即建一个 `*/25 * * * *` `IsDaemon=true` 定时任务做约 2 秒轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` 矩阵乘 + 检查日志、进程与最新 `vm_uptime_h`）。全部结果本地校验落盘后停卡并 `manage_task(Action="kill")` 取消守护任务。
+2. **单格/单元完即全量拉回铁律（严禁攒多格再拉）**：只要任意独立单元完成（`summary*.json` 落盘或单元退出码 `0`），必须在**当次 `*/25` 巡检内**立即将全量产物（`summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、诊断/校验 JSON、`*.log`，以及可跨格复用的 `ckpt_lora_*` / `*.pt` 映射器权重包）拉回本地双备份并核验非空。**严禁**为了“凑齐多格里程碑一起打包汇报”而把已跑完单元滞留在远端 VM！
+3. **22 小时强制预撤离（`PRE_EVICTION_DRAIN`）与防回收备份**：在每次 `*/25` 保活巡检中同步核对 `vm_uptime_h`：一旦 **`vm_uptime_h >= 21.5–22.0` 小时**（或换卡前），无条件触发 **`PRE_EVICTION_DRAIN`**——立刻把远端当前正在增量写入的 `per_item*.jsonl` / `raw_generations.jsonl` 断点、`summary*.json`、全部日志、`*.pt` / `ckpt_lora_*` / LoRA 权重包及代码快照（`/tmp/*_sync.tar.gz`）打包拉回本地；若估算当前格无法在 `23.0h` 前完结，主动优雅停跑保存断点并切换新卡 `--resume`，严禁硬赌到 `23h+` 遭遇 Colab 静默 `pruned`！
+4. **无损跨会话交接**：上下文变重时，在 `scratch/` 写清完整交接单（含在线显卡、`vm_uptime_h`、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单），用 `CreateConversation`（GPU 会话用 `"model": "gemini-4-hydrogen-high"`）起新会话接管保活与首轮探针，通过 `send_message` 通知同行/盲审会话，确认接替会话 `RUN_STATE_RUNNING` 且新守护任务已生效后，再停掉旧定时任务，并**必须立即调用 `UpdateConversation` 设置 `"archived": true` 归档对应老会话**（严禁留存未归档老会话，也严禁调用 `DeleteConversation`）。

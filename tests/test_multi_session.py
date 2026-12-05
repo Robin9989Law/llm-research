@@ -545,3 +545,62 @@ def test_token_saving_hard_rules_across_rules_skills_and_templates():
         assert "schedule" in sec and "auto-wake" in sec, sec_name
     assert "80k-100k" in sec_0
     assert "80k–100k" in sec_h
+
+
+def test_pre_registered_decision_tree_blind_spot_and_per_cell_gating():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
+
+    # 1. multi-session-research-ops/SKILL.md budget <= 23600 B and Pre-Registered Decision Tree + A/B/C + §3 hook
+    fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
+    assert fm_match is not None
+    assert len(fm_match.group(2).encode("utf-8")) <= 23600
+
+    for token in (
+        "主动前置分流决策树",
+        "Pre-Registered Decision Tree",
+        "四问盲区立界",
+        "即时诊断灯",
+        "结局 A",
+        "结局 B",
+        "结局 C",
+        "doc_headroom",
+        "< 10 pp",
+        "严禁“一次性无门控连跑完 `C1→C2→C3` 全套消融”",
+        "逐格回报诊断灯过门控后再起下一臂",
+    ):
+        assert token in skill_text, f"Missing '{token}' in {SKILL_PATH}"
+
+    sec_3 = _extract_section(skill_text, "3.")
+    assert "STOP & FIX" in sec_3
+    assert "结局 B" in sec_3 and "结局 C" in sec_3
+
+    # 2. experiment-redline-audit/SKILL.md 4-question blind-spot self-check & 4 immediate diagnostic lights
+    for token in (
+        "新方案前瞻性盲区四问自检与即时诊断灯",
+        "粒度匹配",
+        "读写协议匹配",
+        "无路标外推断层",
+        "主副梯度与性价比",
+        "即时诊断灯",
+        "分项梯度范数比",
+        "表征塌缩余弦相似度（`cos`）",
+        "接收端前缀注意力占比",
+        "同预算基线对比差（含 `doc_headroom`）",
+        "首格落地即判病因",
+    ):
+        assert token in redline_text, f"Missing '{token}' in {REDLINE_SKILL_PATH}"
+
+    # 3. colab-gpu-experiment-ops/SKILL.md per-cell gating ("完一报一") & stop-and-switch
+    for token in (
+        "多臂消融与快筛执行“完一报一”门控",
+        "“完一报一”逐格门控",
+        "严禁同一超参无门控连跑",
+        "未获主控门控确认前，禁止自动用同一超参连跑下一臂",
+        "C1→C2→C3",
+        "doc_headroom",
+        "< 10 pp",
+        "立即停表止损并转切高余量任务",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"

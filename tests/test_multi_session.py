@@ -7,6 +7,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_PATH = REPO_ROOT / "skills" / "multi-session-research-ops" / "SKILL.md"
+SESSION_LIFECYCLE_PATH = (
+    REPO_ROOT
+    / "skills"
+    / "multi-session-research-ops"
+    / "references"
+    / "session_lifecycle_ops.md"
+)
 HANDOFF_PATH = (
     REPO_ROOT
     / "skills"
@@ -15,8 +22,31 @@ HANDOFF_PATH = (
     / "handoff_templates.md"
 )
 COLAB_SKILL_PATH = REPO_ROOT / "skills" / "colab-gpu-experiment-ops" / "SKILL.md"
+GPU_CACHE_PATH = (
+    REPO_ROOT
+    / "skills"
+    / "colab-gpu-experiment-ops"
+    / "references"
+    / "gpu_idle_and_shared_cache.md"
+)
 REDLINE_SKILL_PATH = REPO_ROOT / "skills" / "experiment-redline-audit" / "SKILL.md"
+PREFLIGHT_CHECKLIST_PATH = (
+    REPO_ROOT
+    / "skills"
+    / "experiment-redline-audit"
+    / "references"
+    / "builder_preflight_checklist.md"
+)
+REDLINES_CLI_PATH = (
+    REPO_ROOT
+    / "skills"
+    / "experiment-redline-audit"
+    / "references"
+    / "redlines_and_cli_guide.md"
+)
 NOVELTY_SKILL_PATH = REPO_ROOT / "skills" / "research-novelty-and-framing-audit" / "SKILL.md"
+WRITING_SKILL_PATH = REPO_ROOT / "skills" / "paper-writing-and-polishing" / "SKILL.md"
+MOCK_REVIEW_SKILL_PATH = REPO_ROOT / "skills" / "mock-review-and-rebuttal" / "SKILL.md"
 RULES_PATH = REPO_ROOT / "rules" / "AGENTS.md"
 
 
@@ -120,6 +150,8 @@ def test_handoff_templates_section_f_deadlock_and_user_ruling():
 
 def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    lifecycle_text = SESSION_LIFECYCLE_PATH.read_text(encoding="utf-8")
+    rules_text = RULES_PATH.read_text(encoding="utf-8")
 
     # Preserved model & dispatch invariants
     assert "gemini-4-hydrogen-high" in skill_text
@@ -129,12 +161,15 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     assert "优先级并行子智能体派发" in skill_text
     assert "P0" in skill_text and "P1" in skill_text and "P2" in skill_text
 
-    # Working language & plain-language rule & reviews/*.md immutability
-    assert "简体中文" in skill_text
-    assert "通俗直白的简体中文大白话" in skill_text
-    assert "直到最后撰写正式论文阶段" in skill_text
+    # Single source of truth: working language & plain-language rule in rules/AGENTS.md, linked from SKILL.md
+    assert "rules/AGENTS.md" in skill_text
+    assert "references/session_lifecycle_ops.md" in skill_text
+    assert "简体中文" in rules_text
+    assert "通俗易懂的大白话" in rules_text
+    assert "正式论文稿件" in rules_text and ".tex" in rules_text and "学术术语" in rules_text
+    assert "简体中文" in skill_text and "大白话" in skill_text
     assert "reviews/*.md" in skill_text
-    assert "只读" in skill_text
+    assert "严格只读" in skill_text
     assert "*_response.md" in skill_text
 
     # 4-question substantive sign-off gate
@@ -145,16 +180,16 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     assert "GO_FULL" in skill_text
     assert "GO_CLOSEOUT" in skill_text
 
-    # Scope Lock & 2-round Deadlock Breaker & User Ruling guardrails
+    # Scope Lock & 2-round Deadlock Breaker & User Ruling guardrails (core in SKILL.md, full expansion in session_lifecycle_ops.md)
     assert "origin=missed_p0" in skill_text
     assert "Non-Blocking Note" in skill_text
     assert "git diff" in skill_text
     assert "Finding ID" in skill_text
     assert "连续 2 轮 `STOP & FIX`" in skill_text
     assert "分歧对照单" in skill_text
-    for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
-        assert field in skill_text
     assert "user_quote" in skill_text
+    for field in ("核心分歧", "双方证据与复现输出", "影响边界", "三选一收口路径"):
+        assert field in lifecycle_text
     # Main Coordinator stays lightweight (message routing/scheduling; real work delegated to subagents)
     assert "保持主上下文极轻" in skill_text
     assert "专职收发 `send_message`" in skill_text
@@ -165,9 +200,9 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
     handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
     assert "[SESSION ROTATION HANDOFF]" in handoff_text
     assert "*/25" in handoff_text
-    assert "scope_locked" in skill_text
-    assert "required_claim_disclosure" in skill_text
-    assert "继续推进" in skill_text and "尽快" in skill_text
+    assert "scope_locked" in lifecycle_text
+    assert "required_claim_disclosure" in lifecycle_text
+    assert "继续推进" in lifecycle_text and "尽快" in lifecycle_text
     for redline in (
         "data leakage",
         "fabricated/altered metrics",
@@ -175,6 +210,7 @@ def test_skill_md_preserves_models_and_enforces_phase1d_rules():
         "undisclosed truncation or limitations",
     ):
         assert redline in skill_text
+        assert redline in lifecycle_text
 
 
 def test_safe_review_window_gpu_prep_rules():
@@ -182,19 +218,18 @@ def test_safe_review_window_gpu_prep_rules():
     sec_2 = _extract_section(skill_text, "2.")
     sec_4 = _extract_section(skill_text, "4.")
 
-    # multi-session-research-ops/SKILL.md (Section 2 Stage 2 & Section 4)
+    # multi-session-research-ops/SKILL.md (Section 2 & Section 4 link to gpu_idle_and_shared_cache.md)
     for sec in (sec_2, sec_4):
         assert "评审等待期防显卡空转" in sec
         assert "GO_SMOKE" in sec and "GO_FULL" in sec
         assert "40GB" in sec and "A100" in sec
 
+    assert "gpu_idle_and_shared_cache.md" in sec_2
     for marker in (
         "0.88 * VRAM",
         "HOLDOUT_CONTAMINATION",
         "STOP & FIX",
         "GO`-locked",
-        "cache",
-        "KV-cache",
     ):
         assert marker in sec_2
 
@@ -212,32 +247,33 @@ def test_safe_review_window_gpu_prep_rules():
     assert "GO`-locked" in sec_c
     assert "40GB" in sec_c and "A100" in sec_c
 
-    # colab-gpu-experiment-ops/SKILL.md
+    # colab-gpu-experiment-ops/SKILL.md links to authoritative references/gpu_idle_and_shared_cache.md
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
-    assert "Avoid GPU Idle During Review Waits" in colab_text
-    assert "评审等待期防空转" in colab_text
-    assert "0.88 * VRAM" in colab_text
-    assert "Holdout" in colab_text
-    assert "already-frozen" in colab_text and "GO`-locked" in colab_text
-    assert "GO_SMOKE" in colab_text and "GO_FULL" in colab_text
-    assert "40GB" in colab_text and "A100" in colab_text
+    assert "references/gpu_idle_and_shared_cache.md" in colab_text
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
+    assert "Avoid GPU Idle During Review Waits" in gpu_cache_text
+    assert "评审等待期防空转" in gpu_cache_text
+    assert "0.88 * VRAM" in gpu_cache_text
+    assert "Holdout" in gpu_cache_text
+    assert "already-frozen" in gpu_cache_text and "GO`-locked" in gpu_cache_text
+    assert "GO_SMOKE" in gpu_cache_text and "GO_FULL" in gpu_cache_text
+    assert "40GB" in gpu_cache_text and "A100" in gpu_cache_text
+    assert "KV-cache" in gpu_cache_text
 
-    # [F-06] Isolated frozen-SHA directory / zero-shared-diff guard for step 4(c)
-    assert "独立隔离目录" in sec_2
-    assert "冻结 commit SHA" in sec_2
-    assert "<commit_sha>" in sec_2
-    assert "git diff" in sec_2
-    assert "loader/util/config 零共享改动" in sec_2
-
-    for doc_name, section_text in (
-        ("handoff_templates.md", sec_c),
-        ("colab-gpu-experiment-ops/SKILL.md", colab_text),
+    # [F-06] Isolated frozen-SHA directory / zero-shared-diff guard in authoritative gpu_idle_and_shared_cache.md
+    for token in (
+        "独立隔离目录",
+        "冻结 commit SHA",
+        "<commit_sha>",
+        "git diff",
+        "loader/util/config 零共享改动",
+        "separate isolated directory",
+        "frozen commit SHA",
+        "zero shared loader/util/config changes",
     ):
-        assert "separate isolated directory" in section_text, doc_name
-        assert "frozen commit SHA" in section_text, doc_name
-        assert "<commit_sha>" in section_text, doc_name
-        assert "git diff" in section_text, doc_name
-        assert "zero shared loader/util/config changes" in section_text, doc_name
+        assert token in gpu_cache_text, token
+    for token in ("separate isolated directory", "frozen commit SHA", "<commit_sha>", "git diff", "zero shared loader/util/config changes"):
+        assert token in sec_c, token
 
 
 def test_handoff_templates_aligned_with_gates_prep_and_plain_chinese():
@@ -289,6 +325,7 @@ def test_blind_reviewer_strict_fresh_subagent_delegation_and_notes():
 
 def test_mandatory_archive_on_new_session_across_skill_templates_and_rules():
     skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    lifecycle_text = SESSION_LIFECYCLE_PATH.read_text(encoding="utf-8")
     handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
     rules_text = RULES_PATH.read_text(encoding="utf-8")
@@ -303,11 +340,15 @@ def test_mandatory_archive_on_new_session_across_skill_templates_and_rules():
     desc = " ".join(line.strip() for line in desc_match.group(1).splitlines())
     assert len(desc) <= 150, f"description exceeded 150 chars: {len(desc)}"
 
-    assert "必须立即调用 `UpdateConversation` 设置 `\"archived\": true`" in skill_text
-    assert "严禁把退役老对话继续留在活跃列表" in skill_text
+    assert "UpdateConversation" in skill_text and '"archived": true' in skill_text
     assert "DeleteConversation" in skill_text
     assert "可通过 `UpdateConversation`" not in skill_text
     assert "可安全关闭/归档" not in skill_text
+
+    # Authoritative archive workflow in session_lifecycle_ops.md
+    assert "必须立即调用 `UpdateConversation` 设置 `\"archived\": true`" in lifecycle_text
+    assert "严禁把退役老对话继续留在活跃列表" in lifecycle_text
+    assert "DeleteConversation" in lifecycle_text
 
     # handoff_templates.md (0) & (i) mandatory archive blocks
     sec_0 = _extract_section(handoff_text, "(0)")
@@ -325,7 +366,7 @@ def test_mandatory_archive_on_new_session_across_skill_templates_and_rules():
     assert "DeleteConversation" in colab_text
     assert "归档对应老会话" in colab_text
 
-    # rules/AGENTS.md permanent rule
+    # rules/AGENTS.md permanent authoritative rule
     assert "UpdateConversation" in rules_text
     assert '"archived": true' in rules_text
     assert "归档老会话" in rules_text
@@ -369,6 +410,7 @@ def test_colab_per_unit_pullback_and_pre_eviction_drain_rules():
 
 def test_four_lane_routing_shared_cache_guardrails_and_budgets():
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
     skill_text = SKILL_PATH.read_text(encoding="utf-8")
     handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
 
@@ -382,9 +424,24 @@ def test_four_lane_routing_shared_cache_guardrails_and_budgets():
     colab_desc = " ".join(line.strip() for line in desc_match.group(1).splitlines())
     assert len(colab_desc) <= 150, f"colab description exceeded 150 chars: {len(colab_desc)}"
 
-    # [F-01] ## 4.1 Shared-Cache Fast Prototyping hard guardrails
+    # Core entry guardrails in colab SKILL.md + authoritative Shared-Cache Fast Prototyping in gpu_idle_and_shared_cache.md
     for token in (
-        "## 4.1",
+        "references/gpu_idle_and_shared_cache.md",
+        "N<=32",
+        "严禁碰 Holdout",
+        "STOP & FIX",
+        "input_fingerprint",
+        "探索期具体数值严禁入冻结正文",
+        "N>32",
+        "GO_SMOKE",
+        "GO_FULL",
+        "21.5h` 启动撤离",
+        "22.0h` 硬死线",
+    ):
+        assert token in colab_text, token
+
+    for token in (
+        "Shared-Cache Fast Prototyping",
         "N<=32",
         "严禁读取或接触 Holdout",
         "STOP & FIX",
@@ -393,10 +450,8 @@ def test_four_lane_routing_shared_cache_guardrails_and_budgets():
         "N>32",
         "GO_SMOKE",
         "GO_FULL",
-        "21.5h` 启动撤离",
-        "22.0h` 硬死线",
     ):
-        assert token in colab_text, token
+        assert token in gpu_cache_text, token
 
     # [F-01] + [F-02] multi-session-research-ops/SKILL.md 4-lane routing & role table alignment
     for token in (
@@ -407,7 +462,7 @@ def test_four_lane_routing_shared_cache_guardrails_and_budgets():
         "HOLDOUT_CONTAMINATION",
         "STOP & FIX",
         "探索期具体数值严禁写入冻结正文",
-        "仅允许按 §5 探索小样本快测车道在闲置测试卡隔离跑非 Holdout `N<=32` 诊断，且严禁替代正式签发",
+        "仅允许按 §4 探索小样本快测车道跑非 Holdout `N<=32` 诊断，且严禁替代正式签发",
     ):
         assert token in skill_text, token
 
@@ -421,9 +476,10 @@ def test_four_lane_routing_shared_cache_guardrails_and_budgets():
 def test_builtin_probes_self_verification_and_cross_route_retrieval():
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
     redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
+    checklist_text = PREFLIGHT_CHECKLIST_PATH.read_text(encoding="utf-8")
     novelty_text = NOVELTY_SKILL_PATH.read_text(encoding="utf-8")
 
-    # colab-gpu-experiment-ops/SKILL.md (L18-21): one-shot full-chain diagnostic probes
+    # colab-gpu-experiment-ops/SKILL.md: one-shot full-chain diagnostic probes
     for token in (
         "失败即定位”全链路诊断探针",
         "绝不做完一次再补探一次",
@@ -438,10 +494,17 @@ def test_builtin_probes_self_verification_and_cross_route_retrieval():
     ):
         assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
 
-    # experiment-redline-audit/SKILL.md (L62-63): built-in probe audit & 4-check self-verification
+    # experiment-redline-audit/SKILL.md core entry + authoritative 4-check self-verification in builder_preflight_checklist.md
     for token in (
         "一次带回全部失败定位信息",
         "零二轮补探原则",
+        "缺关键埋点不得放行上卡",
+        "测病灶必须自研自验",
+        "references/builder_preflight_checklist.md",
+    ):
+        assert token in redline_text, f"Missing '{token}' in {REDLINE_SKILL_PATH}"
+
+    for token in (
         "仅用训练切分拟合、评估切分只读测",
         "接收端注意力/logits 敏感度",
         "缺关键埋点不得放行上卡",
@@ -455,7 +518,7 @@ def test_builtin_probes_self_verification_and_cross_route_retrieval():
         "逐例交叉证伪",
         "错配真值命中率",
     ):
-        assert token in redline_text, f"Missing '{token}' in {REDLINE_SKILL_PATH}"
+        assert token in checklist_text, f"Missing '{token}' in {PREFLIGHT_CHECKLIST_PATH}"
 
     # research-novelty-and-framing-audit/SKILL.md (### 2.1b): cross-route literature inspiration & controlled check
     for token in (
@@ -472,7 +535,14 @@ def test_builtin_probes_self_verification_and_cross_route_retrieval():
 
 
 def test_updated_skills_strict_line_body_bytes_and_description_budgets():
-    for path in (SKILL_PATH, COLAB_SKILL_PATH, REDLINE_SKILL_PATH, NOVELTY_SKILL_PATH):
+    for path in (
+        SKILL_PATH,
+        COLAB_SKILL_PATH,
+        REDLINE_SKILL_PATH,
+        NOVELTY_SKILL_PATH,
+        WRITING_SKILL_PATH,
+        MOCK_REVIEW_SKILL_PATH,
+    ):
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         assert len(lines) <= 180, f"{path.name} exceeded 180 lines: {len(lines)}"
@@ -487,7 +557,7 @@ def test_updated_skills_strict_line_body_bytes_and_description_budgets():
         assert len(desc) <= 150, f"{path.name} description exceeded 150 chars: {len(desc)}"
 
         body_bytes = len(body.encode("utf-8"))
-        assert body_bytes < 24000, f"{path.name} body exceeded 24000 B: {body_bytes}"
+        assert body_bytes <= 15000, f"{path.name} body exceeded 15000 B: {body_bytes}"
 
 
 def test_token_saving_hard_rules_across_rules_skills_and_templates():
@@ -500,36 +570,52 @@ def test_token_saving_hard_rules_across_rules_skills_and_templates():
     assert len(RULES_PATH.read_bytes()) <= 10240
     fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
     assert fm_match is not None
-    assert len(fm_match.group(2).encode("utf-8")) < 24000
+    assert len(fm_match.group(2).encode("utf-8")) <= 15000
 
-    # 2. No schedule polling while waiting; schedule strictly for */25 GPU keepalive & PRE_EVICTION_DRAIN
+    # 2. Authoritative universal rules in rules/AGENTS.md
+    for token in (
+        "schedule",
+        "自动唤醒",
+        "*/25",
+        "PRE_EVICTION_DRAIN",
+        "research",
+        "flash_lite",
+        "flash",
+        "inherit",
+        "一任务一弃",
+        "~80 行",
+        "~100 KB",
+        "80k–100k",
+        "send_message",
+        "file:line",
+        "UpdateConversation",
+        '"archived": true',
+        "DeleteConversation",
+        "模糊参数/配置严禁猜填",
+    ):
+        assert token in rules_text, f"Missing '{token}' in rules/AGENTS.md"
+
+    # 3. Every SKILL.md references rules/AGENTS.md instead of duplicating prose
+    for path in (
+        SKILL_PATH,
+        COLAB_SKILL_PATH,
+        REDLINE_SKILL_PATH,
+        NOVELTY_SKILL_PATH,
+        WRITING_SKILL_PATH,
+        MOCK_REVIEW_SKILL_PATH,
+    ):
+        assert "rules/AGENTS.md" in path.read_text(encoding="utf-8"), f"Missing rules/AGENTS.md pointer in {path}"
+
+    # 4. Operational references preserved in multi-session & colab SKILL.md
     for doc_name, text in (
-        ("rules/AGENTS.md", rules_text),
         ("multi-session-research-ops/SKILL.md", skill_text),
         ("colab-gpu-experiment-ops/SKILL.md", colab_text),
     ):
         assert "schedule" in text, doc_name
-        assert "自动唤醒" in text, doc_name
         assert "*/25" in text, doc_name
         assert "PRE_EVICTION_DRAIN" in text, doc_name
-
-    # 3. Tiered model selection + one-task-and-discard
-    for doc_name, text in (
-        ("rules/AGENTS.md", rules_text),
-        ("multi-session-research-ops/SKILL.md", skill_text),
-    ):
-        for token in ("research", "flash_lite", "flash", "inherit", "一任务一弃", "~80 行", "~100 KB"):
-            assert token in text, f"Missing '{token}' in {doc_name}"
-
-    # 4. Tightened 80k-100k compact/rotate threshold & lean cross-session send_message payloads
-    for doc_name, text in (
-        ("rules/AGENTS.md", rules_text),
-        ("multi-session-research-ops/SKILL.md", skill_text),
-        ("colab-gpu-experiment-ops/SKILL.md", colab_text),
-    ):
         assert "80k–100k" in text, doc_name
         assert "send_message" in text, doc_name
-        assert "file:line" in text, doc_name
 
     assert "~150k" not in skill_text
     assert "零消耗盲审额度" in skill_text
@@ -552,10 +638,10 @@ def test_pre_registered_decision_tree_blind_spot_and_per_cell_gating():
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
     redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
 
-    # 1. multi-session-research-ops/SKILL.md budget <= 23600 B and Pre-Registered Decision Tree + A/B/C + §3 hook
+    # 1. multi-session-research-ops/SKILL.md budget <= 13500 B and Pre-Registered Decision Tree + A/B/C + §3 hook
     fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
     assert fm_match is not None
-    assert len(fm_match.group(2).encode("utf-8")) <= 23600
+    assert len(fm_match.group(2).encode("utf-8")) <= 13500
 
     for token in (
         "主动前置分流决策树",

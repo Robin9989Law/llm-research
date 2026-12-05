@@ -15,6 +15,8 @@ HANDOFF_PATH = (
     / "handoff_templates.md"
 )
 COLAB_SKILL_PATH = REPO_ROOT / "skills" / "colab-gpu-experiment-ops" / "SKILL.md"
+REDLINE_SKILL_PATH = REPO_ROOT / "skills" / "experiment-redline-audit" / "SKILL.md"
+NOVELTY_SKILL_PATH = REPO_ROOT / "skills" / "research-novelty-and-framing-audit" / "SKILL.md"
 RULES_PATH = REPO_ROOT / "rules" / "AGENTS.md"
 
 
@@ -414,3 +416,75 @@ def test_four_lane_routing_shared_cache_guardrails_and_budgets():
     sec_0 = _extract_section(handoff_text, "(0)")
     assert "PRE_EVICTION_DRAIN at vm_uptime_h >= 21.5h" in sec_0
     assert "22.0h" in sec_0 and "hard deadline" in sec_0
+
+
+def test_builtin_probes_self_verification_and_cross_route_retrieval():
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
+    novelty_text = NOVELTY_SKILL_PATH.read_text(encoding="utf-8")
+
+    # colab-gpu-experiment-ops/SKILL.md (L18-21): one-shot full-chain diagnostic probes
+    for token in (
+        "失败即定位”全链路诊断探针",
+        "绝不做完一次再补探一次",
+        "summary*.json",
+        "分段保真探针",
+        "仅用训练集拟合、在测试集只读评估",
+        "退化坍塌与分项监控",
+        "余弦相似度",
+        "归一化熵",
+        "接收端敏感度探针",
+        "logits 偏移量",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+    # experiment-redline-audit/SKILL.md (L62-63): built-in probe audit & 4-check self-verification
+    for token in (
+        "一次带回全部失败定位信息",
+        "零二轮补探原则",
+        "仅用训练切分拟合、评估切分只读测",
+        "接收端注意力/logits 敏感度",
+        "缺关键埋点不得放行上卡",
+        "测病灶必须自研自验",
+        "同级反例核查",
+        "位置对齐",
+        "底座同源",
+        "Stage-0 权重哈希",
+        "防捷径穿透",
+        "train_subset",
+        "逐例交叉证伪",
+        "错配真值命中率",
+    ):
+        assert token in redline_text, f"Missing '{token}' in {REDLINE_SKILL_PATH}"
+
+    # research-novelty-and-framing-audit/SKILL.md (### 2.1b): cross-route literature inspiration & controlled check
+    for token in (
+        "### 2.1b",
+        "跨路线文献灵感检索",
+        "去路线化抽象问题",
+        "跨 3–4 个邻近社区检索不同路线解法",
+        "只借机制灵感、用自研探针验真",
+        "单/少变量受控设计",
+        "experiment-redline-audit",
+        "反事实基线",
+    ):
+        assert token in novelty_text, f"Missing '{token}' in {NOVELTY_SKILL_PATH}"
+
+
+def test_updated_skills_strict_line_body_bytes_and_description_budgets():
+    for path in (COLAB_SKILL_PATH, REDLINE_SKILL_PATH, NOVELTY_SKILL_PATH):
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        assert len(lines) <= 180, f"{path.name} exceeded 180 lines: {len(lines)}"
+
+        fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
+        assert fm_match is not None, f"Missing frontmatter in {path}"
+        fm, body = fm_match.group(1), fm_match.group(2)
+
+        desc_match = re.search(r"description:\s*>-\s*\n((?:\s+.*\n?)+)", fm)
+        assert desc_match is not None, f"Missing description in {path}"
+        desc = " ".join(line.strip() for line in desc_match.group(1).splitlines())
+        assert len(desc) <= 150, f"{path.name} description exceeded 150 chars: {len(desc)}"
+
+        body_bytes = len(body.encode("utf-8"))
+        assert body_bytes < 24000, f"{path.name} body exceeded 24000 B: {body_bytes}"

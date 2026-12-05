@@ -52,3 +52,15 @@
 - `suspected_cause`: 初步排查定位（需附日志或 `file:line` 线索）
 - `action_taken`: 当场采取的止损/修复动作
 - `invalidated_outputs`: 已隔离或作废的输出路径与区间（明确标明不可复用）
+
+## 4. 无损跨会话 GPU 交接单路径与 7 项必含要素
+
+当 GPU 执行主窗口达 **`~80k–100k Token`（或 ~12–15 轮 / ~120 KB 转录）** 触发换窗接力时，**必须在 `scratch/` 目录下写清完整交接单**（再用 `CreateConversation` 起新会话接管保活与首轮探针，确认接管后按 `rules/AGENTS.md` 归档老会话），交接单须逐项列齐以下 **7 项 GPU 交接必含要素**（其余通用旋转交接模板见 `../../multi-session-research-ops/references/handoff_templates.md` `(h)`）：
+
+1. **在线显卡**：当前仍在运行的 Colab 会话名与 GPU 型号（如 `G4` / `A100` / `H100`）；
+2. **`vm_uptime_h`**：通过 `/proc/uptime`（或 `uptime -s`）实测的 VM 真实已运行时长（用于判断距 `21.5h–22.0h` `PRE_EVICTION_DRAIN` 死线的余量）；
+3. **账号 CLI 参数**：各账号对应的 `--auth` 与独立 `--config /tmp/colab_<label>.json` 参数（防串号覆盖）；
+4. **CU 余额**：各账号最近一次查询的 Compute Units 剩余配额；
+5. **本地备份路径**：已完成单元及增量断点拉回本地的双备份绝对路径（含已核验非空的文件清单）；
+6. **精简任务队列**：待跑/续跑任务列表、对应 `--resume` 命令与隔离目标输出目录（排除已污染/作废目录）；
+7. **停跑清单**：已释放或必须立即 `stop` 止损的临时兜底卡（如 `40GB A100`）及待停旧 `*/25` 守护任务 ID。

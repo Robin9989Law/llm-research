@@ -8,7 +8,7 @@ description: >-
 
 用挑刺的独立审稿人眼光审查实验，绝不能把“代码能跑通”或“正常单元测试全过”当成科学结论成立。通用工作语言、独立零先验 `invoke_subagent` 盲审、省 Token 与“模糊参数不猜填”遵循 `rules/AGENTS.md`。
 
-> 8 项 0 算力自检与探针自研细节见 [references/builder_preflight_checklist.md](./references/builder_preflight_checklist.md)；第 3–5 步 `RED->GREEN` 细则、五维泛化披露完整表格与全量 CLI 参数见 [references/redlines_and_cli_guide.md](./references/redlines_and_cli_guide.md)；统计与图表规范见 [references/figure_and_reporting_stats.md](./references/figure_and_reporting_stats.md)；测试模板见 [examples/test_redlines_template.py](./examples/test_redlines_template.py)。
+> 8 项 0 算力自检与探针自研细节见 [references/builder_preflight_checklist.md](./references/builder_preflight_checklist.md)；第 2 步数据/基线/同口径执行细则（§4）、第 3–5 步 `RED->GREEN` 细则、五维泛化披露完整表格与全量 CLI 参数见 [references/redlines_and_cli_guide.md](./references/redlines_and_cli_guide.md)；统计与图表规范见 [references/figure_and_reporting_stats.md](./references/figure_and_reporting_stats.md)；测试模板见 [examples/test_redlines_template.py](./examples/test_redlines_template.py)。
 
 ## 第 0 步：开发前移自检与新方案盲区四问
 
@@ -29,7 +29,7 @@ description: >-
 1. **全新零先验独立盲审**：触发盲审或大改后，按 `rules/AGENTS.md` 新派 `1` 个全新零先验只读 `invoke_subagent`（`research`）直查原始数据流、提示词、校验器与指标汇总（严禁复用旧子智能体或主窗直审）。
 2. **按真实实现核对名字**：绝不看函数、基线或指标名字就轻信，须逐行核对构造输入、分支路由、打分和制表代码。
 
-## 第 2 步：五条必查对抗红线（写明 `file:line` 证据）
+## 第 2 步：五条必查对抗红线（写明 `file:line` 证据；执行契约细则见 `./references/redlines_and_cli_guide.md` §4）
 
 1. **信息隔离与零泄露**：
    - 在线推理、校验、重试与路由绝不读取标准答案/参考规范/`oracle`；校准切分与评估集严格互斥。

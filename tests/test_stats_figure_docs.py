@@ -21,6 +21,21 @@ REDLINES_CLI_DOC = (
     / "references"
     / "redlines_and_cli_guide.md"
 )
+BUILDER_PREFLIGHT_DOC = (
+    REPO_ROOT
+    / "skills"
+    / "experiment-redline-audit"
+    / "references"
+    / "builder_preflight_checklist.md"
+)
+NOVELTY_SKILL = REPO_ROOT / "skills" / "research-novelty-and-framing-audit" / "SKILL.md"
+AUDIT_TEMPLATES_DOC = (
+    REPO_ROOT
+    / "skills"
+    / "research-novelty-and-framing-audit"
+    / "references"
+    / "audit_templates.md"
+)
 COLAB_SKILL = REPO_ROOT / "skills" / "colab-gpu-experiment-ops" / "SKILL.md"
 GPU_CACHE_DOC = (
     REPO_ROOT
@@ -177,6 +192,7 @@ def test_zero_wetlab_or_unwanted_tool_bloat():
         STATS_FIG_DOC,
         REDLINE_SKILL,
         REDLINES_CLI_DOC,
+        BUILDER_PREFLIGHT_DOC,
         COLAB_SKILL,
         GPU_CACHE_DOC,
         SESSION_LIFECYCLE_DOC,
@@ -185,3 +201,71 @@ def test_zero_wetlab_or_unwanted_tool_bloat():
         content = path.read_text(encoding="utf-8")
         for forbidden in FORBIDDEN_BLOAT:
             assert forbidden not in content, f"Forbidden bloat '{forbidden}' found in {path}"
+
+
+def test_ssot_layer3_contracts_for_redline_novelty_and_colab_handoff():
+    # F-01: experiment-redline-audit Layer 3 contracts + SKILL.md pointer
+    redline_skill = REDLINE_SKILL.read_text(encoding="utf-8")
+    redlines_cli = REDLINES_CLI_DOC.read_text(encoding="utf-8")
+    assert "redlines_and_cli_guide.md" in redline_skill and "§4" in redline_skill
+    for token in (
+        "预测器信号独立于目标好坏/成败标签",
+        "item_id",
+        "task",
+        "raw_output",
+        "parsed_answer",
+        "correct",
+        "truncated",
+        "tokens",
+        "latency_ms",
+        "n_eval",
+        "D(s) - D(P0)",
+        "中性基线",
+        "长度/格式对齐",
+        "any_stage_truncation_rate",
+        "actual_eval_cost - target_budget",
+        "set(A.by_task.keys()) == set(B.by_task.keys())",
+        "按任务严格交集重算",
+    ):
+        assert token in redlines_cli, f"Missing F-01 token '{token}' in {REDLINES_CLI_DOC.name}"
+
+    # F-04: unified script path convention in redlines_and_cli_guide.md
+    assert "./scripts/" not in redlines_cli
+    assert "../scripts/" not in redlines_cli
+    assert "skills/experiment-redline-audit/scripts/audit_stats.py" in redlines_cli
+    assert "skills/experiment-redline-audit/scripts/audit_paper.py" in redlines_cli
+
+    # F-02: research-novelty-and-framing-audit 7-class validation gates + SKILL.md pointer
+    novelty_skill = NOVELTY_SKILL.read_text(encoding="utf-8")
+    audit_templates = AUDIT_TEMPLATES_DOC.read_text(encoding="utf-8")
+    assert "audit_templates.md" in novelty_skill and "§1.2" in novelty_skill
+    for token in (
+        "填补空白",
+        "我没搜到",
+        "纵深突破",
+        "普通调参不算",
+        "新问题落地",
+        "新理论",
+        "正反例证人",
+        "成熟理论迁移",
+        "新算法",
+        "复杂度合同",
+        "算法深化",
+    ):
+        assert token in audit_templates, f"Missing F-02 token '{token}' in {AUDIT_TEMPLATES_DOC.name}"
+
+    # F-03: colab-gpu-experiment-ops scratch/ 7-item GPU handoff checklist + SKILL.md pointer
+    colab_skill = COLAB_SKILL.read_text(encoding="utf-8")
+    gpu_cache = GPU_CACHE_DOC.read_text(encoding="utf-8")
+    assert "gpu_idle_and_shared_cache.md" in colab_skill and "§4" in colab_skill
+    assert "scratch/" in colab_skill and "scratch/" in gpu_cache
+    for token in (
+        "在线显卡",
+        "vm_uptime_h",
+        "账号 CLI 参数",
+        "CU 余额",
+        "本地备份路径",
+        "精简任务队列",
+        "停跑清单",
+    ):
+        assert token in gpu_cache, f"Missing F-03 token '{token}' in {GPU_CACHE_DOC.name}"

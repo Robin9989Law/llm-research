@@ -8,7 +8,7 @@ description: >-
 
 本手册将 `LLM-research` 科研红线与多账号 Google Colab GPU 操作绑定为标准流水线。**严禁**在文档或技能中明文记录任何 API / HF / OAuth 密钥（凭据一律从环境变量或 `~/.cache/huggingface/token` 读取）。通用工作语言（30%/70% 大白话）、模型分级（`research`/`flash_lite`/`flash`）与一任务一弃、`~80k–100k` 换窗归档（`UpdateConversation` `"archived": true`，禁 `DeleteConversation`）、极简 `send_message` 及 `schedule` 禁轮询规则遵循 `rules/AGENTS.md`。
 
-> 评审等待期防空转、共享缓存 `N<=32` 快测、CPU/GPU 异步叠跑及 7 字段异常台账细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；异常交接模板见 [handoff_templates.md](../multi-session-research-ops/references/handoff_templates.md) `(g)`。
+> 评审等待期防空转、共享缓存 `N<=32` 快测、CPU/GPU 异步叠跑、7 字段异常台账与 `scratch/` 7 项 GPU 交接清单细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；异常交接模板见 [handoff_templates.md](../multi-session-research-ops/references/handoff_templates.md) `(g)`。
 
 ## 1. 实验执行核心纪律
 
@@ -61,4 +61,4 @@ description: >-
 - **25 分钟保活与 VM 计时（`schedule` 唯一用途）**：接管/新开运行时立即读 `/proc/uptime`（或 `uptime -s`）记录真实 `vm_uptime_h`（禁按 `PID` 时长误判），建 `*/25 * * * *` `IsDaemon=true` 轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` + 检查日志/进程/`vm_uptime_h`），完成后 `manage_task(Action="kill")` 停护。遵守 `rules/AGENTS.md`，等待回传严禁设 `schedule` 轮询闹钟。
 - **单格/单元完即全量拉回铁律（严禁攒多格再拉）**：任意独立单元完成（`summary*.json` 落盘或退出码 `0`），必须在**当次 `*/25` 巡检内**立即把 `summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、诊断日志及可复用 `ckpt_lora_*` / `*.pt` 全量拉回本地双备份并核验非空。
 - **22 小时强制预撤离（`PRE_EVICTION_DRAIN`）**：每次 `*/25` 巡检核对 `vm_uptime_h`：一旦 **`vm_uptime_h >= 21.5h` 启动撤离（`22.0h` 硬死线）**，立即把增量 `.jsonl` 断点、`summary*.json`、日志、`*.pt`/`ckpt_lora_*` 与 `/tmp/*_sync.tar.gz` 拉回本地；估算无法在 `23.0h` 前完结则主动优雅停跑切新卡 `--resume`，严禁硬赌到 `23h+` 遭静默 `pruned`。
-- **无损换窗交接**：遵循 `rules/AGENTS.md`（主窗达 `~80k–100k` 写交接单并 `CreateConversation` `"model": "gemini-4-hydrogen-high"`），待新会话 `RUN_STATE_RUNNING` 且新保活生效后，停旧定时任务并立即调用 `UpdateConversation` 设 `"archived": true` 归档对应老会话（禁 `DeleteConversation`）。
+- **无损换窗交接**：遵循 `rules/AGENTS.md`（主窗达 `~80k–100k` 即在 `scratch/` 写清完整交接单——含在线显卡、`vm_uptime_h`、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单 7 项要素，细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md) §4，并 `CreateConversation` `"model": "gemini-4-hydrogen-high"`），待新会话 `RUN_STATE_RUNNING` 且新保活生效后，停旧定时任务并立即调用 `UpdateConversation` 设 `"archived": true` 归档对应老会话（禁 `DeleteConversation`）。

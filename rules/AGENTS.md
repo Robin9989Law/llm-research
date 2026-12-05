@@ -28,3 +28,7 @@
 7. **产出一贯**：上卡前校验 ID 全等、逐题 `.jsonl`、多基座 `item_id` 分层 Bootstrap、显存/KV 核算与原子 `--resume`；缺臂显式拦截。
 8. **修码必收稿**：同步更新 `.tex`/`.bib`/盲审表与无 `PYTHONPATH` `pytest`；遇强阴性边界即冻结收敛叙事。
 - **三窗轻量化、按阶段加载与隔离**：主控、独立盲审与实验三大主窗口专职消息收发、门禁裁决与用户答疑，严禁在主上下文直接重度读写、全仓检索、`git diff` 核查或跑测，审查/修改/`pytest` 一律经 `invoke_subagent` 派子智能体完成；盲审每个交付物必派全新零先验只读 `invoke_subagent` 评审（禁复用旧子智能体，否则非真盲审）；按阶段按需读技能，评审等待期仅做去标签且带指纹校验的预计算；保持 `reviews/` 只读隔离（返修写 `*_response.md`）与工程整洁，交付前查 `git status`；开新会话确认接管后必用 `UpdateConversation` 归档老会话（`"archived": true`，禁留未归档旧会话、禁 `DeleteConversation`）。
+- **省 Token 与防空转硬规**：
+  - **禁等待轮询**：`invoke_subagent` 与 `send_message` 自带自动唤醒，等待子智能体或同行会话回传时**严禁调用 `schedule` 设轮询闹钟、严禁另派子智能体轮询偷看进度**，直接停笔待唤醒；`schedule` **仅限**远端 GPU `*/25` 防掉线保活与 `PRE_EVICTION_DRAIN` 检查。
+  - **模型分级与一任务一弃**：纯只读检索/查日志优先用 `research` 或 `Model: "flash_lite"`（禁无脑用 `self` + `inherit`）；常规改码、写单测、跑 `pytest`、统计汇总与初筛扫描默认用 `Model: "flash"`；仅核心架构设计、`GO_PLAN`/`GO_FULL`/`GO_CLOSEOUT` 最终科学红线拍板使用高阶 `High`（`inherit`）。子智能体**一任务一弃**，独立任务完成即止，严禁跨需求长期复用或向超 ~80 行 / ~100 KB 旧子智能体继续派活（防上下文平方级重算）。
+  - **早换窗与极简载荷**：主动 `/compact` 或换新窗归档阈值收紧至 **`~80k–100k Token`（或 ~12–15 轮 / ~120 KB 转录）**；跨会话 `send_message` 只传结论标签、`commit SHA`、`file:line`、实测计数与 1–2 句因果，**严禁互发千字重复综述或粘贴长日志**；攻坚/纯本地开发期按需关闭闲置外部重型 MCP，减少系统底噪。

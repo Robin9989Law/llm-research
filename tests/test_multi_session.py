@@ -472,7 +472,7 @@ def test_builtin_probes_self_verification_and_cross_route_retrieval():
 
 
 def test_updated_skills_strict_line_body_bytes_and_description_budgets():
-    for path in (COLAB_SKILL_PATH, REDLINE_SKILL_PATH, NOVELTY_SKILL_PATH):
+    for path in (SKILL_PATH, COLAB_SKILL_PATH, REDLINE_SKILL_PATH, NOVELTY_SKILL_PATH):
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         assert len(lines) <= 180, f"{path.name} exceeded 180 lines: {len(lines)}"
@@ -488,3 +488,60 @@ def test_updated_skills_strict_line_body_bytes_and_description_budgets():
 
         body_bytes = len(body.encode("utf-8"))
         assert body_bytes < 24000, f"{path.name} body exceeded 24000 B: {body_bytes}"
+
+
+def test_token_saving_hard_rules_across_rules_skills_and_templates():
+    rules_text = RULES_PATH.read_text(encoding="utf-8")
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # 1. Budget invariants
+    assert len(RULES_PATH.read_bytes()) <= 10240
+    fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
+    assert fm_match is not None
+    assert len(fm_match.group(2).encode("utf-8")) < 24000
+
+    # 2. No schedule polling while waiting; schedule strictly for */25 GPU keepalive & PRE_EVICTION_DRAIN
+    for doc_name, text in (
+        ("rules/AGENTS.md", rules_text),
+        ("multi-session-research-ops/SKILL.md", skill_text),
+        ("colab-gpu-experiment-ops/SKILL.md", colab_text),
+    ):
+        assert "schedule" in text, doc_name
+        assert "自动唤醒" in text, doc_name
+        assert "*/25" in text, doc_name
+        assert "PRE_EVICTION_DRAIN" in text, doc_name
+
+    # 3. Tiered model selection + one-task-and-discard
+    for doc_name, text in (
+        ("rules/AGENTS.md", rules_text),
+        ("multi-session-research-ops/SKILL.md", skill_text),
+    ):
+        for token in ("research", "flash_lite", "flash", "inherit", "一任务一弃", "~80 行", "~100 KB"):
+            assert token in text, f"Missing '{token}' in {doc_name}"
+
+    # 4. Tightened 80k-100k compact/rotate threshold & lean cross-session send_message payloads
+    for doc_name, text in (
+        ("rules/AGENTS.md", rules_text),
+        ("multi-session-research-ops/SKILL.md", skill_text),
+        ("colab-gpu-experiment-ops/SKILL.md", colab_text),
+    ):
+        assert "80k–100k" in text, doc_name
+        assert "send_message" in text, doc_name
+        assert "file:line" in text, doc_name
+
+    assert "~150k" not in skill_text
+    assert "零消耗盲审额度" in skill_text
+    assert "快车道（免盲审）" in skill_text
+
+    # 5. handoff_templates.md alignment in (0), (a), and (h) without breaking fences
+    sec_0 = _extract_section(handoff_text, "(0)")
+    sec_a = _extract_section(handoff_text, "(a)")
+    sec_h = _extract_section(handoff_text, "(h)")
+    for sec_name, sec in (("(0)", sec_0), ("(a)", sec_a)):
+        assert "flash_lite" in sec and "flash" in sec, sec_name
+        assert "one-task-and-discard" in sec.lower(), sec_name
+        assert "schedule" in sec and "auto-wake" in sec, sec_name
+    assert "80k-100k" in sec_0
+    assert "80k–100k" in sec_h

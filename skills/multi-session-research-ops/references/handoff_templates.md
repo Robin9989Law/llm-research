@@ -99,6 +99,12 @@ payload = {
             f"2-round deadlock template (f) (《分歧对照单》) via send_message to {coord_id}. "
             "In waiting mode while Coordinator executes GPU gates, archive non-blocking doc "
             "closeout reports locally and withhold sending until blocking gates clear. "
+            "Token discipline: invoke_subagent/send_message auto-wake (NEVER use schedule or "
+            "polling subagents while waiting); prefer research/flash_lite for read-only lookups "
+            "and flash for test runs, one-task-and-discard (never reuse bloated >80-line/100KB "
+            "subagents); compact/rotate at ~80k-100k tokens (~12-15 turns); keep send_message "
+            "ultra-lean (gate tag, commit SHA, file:line, exact counts, 1-2 causal sentences; "
+            "no multi-thousand-char essays or raw log dumps). "
             "Never edit implementation code directly. Acknowledge readiness to Coordinator now."
         )
     }],
@@ -150,7 +156,13 @@ payload = {
             "tainted artifacts. Immediately pull every completed unit (summary*.json, "
             "per_item*.jsonl, raw_generations*.jsonl, ckpt_lora_*, *.pt) inside that */25 "
             "keepalive cycle and trigger PRE_EVICTION_DRAIN at vm_uptime_h >= 21.5h (22.0h "
-            "hard deadline). Acknowledge readiness (currently HOLD) to Coordinator via "
+            "hard deadline). Token discipline: schedule is ONLY for */25 GPU keepalive and "
+            "PRE_EVICTION_DRAIN (NEVER schedule-poll or spawn polling subagents while waiting "
+            "for subagents/peers; invoke_subagent/send_message auto-wake); route read-only "
+            "subagents to research/flash_lite and sync/check subagents to flash with "
+            "one-task-and-discard; compact/rotate at ~80k-100k tokens; keep send_message "
+            "ultra-lean (status tag, commit SHA, file:line, exact counts, 1-2 causal sentences). "
+            "Acknowledge readiness (currently HOLD) to Coordinator via "
             f"send_message to {coord_id}."
         )
     }],
@@ -193,9 +205,13 @@ Required 0-GPU Verification Commands (run AFTER final edit):
 - `<venv>/bin/python <script> --dry-run-scan-only --seed <smoke_seed>`
 - `<venv>/bin/python <script> --cpu-mock-smoke`
 
+Model & Token Hygiene:
+- Default Model: "flash" (use `research` or "flash_lite" for pure read-only search/log checks; reserve `inherit` High only for core architecture or final redline rulings).
+- One-task-and-discard: finish and stop (never reuse bloated >80-line/>100KB subagents).
+- Waiting discipline: invoke_subagent/send_message auto-wake — NEVER call `schedule` or spawn polling subagents while waiting.
+
 Return:
-- Exact changed `file:line` summary, full pass/fail counts from post-edit runs,
-  and whether working tree is clean/committed (`<commit_sha>`).
+- Ultra-lean anchor summary ONLY (changed `file:line`, post-edit exact pass/fail counts, 1-2 causal sentences, clean/committed `<commit_sha>`; NO full files or long logs).
 ```
 
 ---
@@ -436,7 +452,7 @@ Reuse Guarantee:
 
 ## (h) 省 Token 锚点交接短模板 (Anchor-Only Brief)
 
-跨会话或子任务交接只传精确锚点（`commit SHA` / `file:line` / 实测命令与计数），严禁整段抄送源码或长日志；动笔前先花 3 秒实读真实源码参数再派活：
+跨会话或子任务交接只传结论标签、`commit SHA`、`file:line`、实测计数与 1–2 句核心因果，严禁三窗间互发千字综述、整段抄送源码或粘贴长日志（模板 `(b)`/`(e)`/`(h)` 通用；主窗达 `~80k–100k Token` / `~12–15` 轮即 `/compact` 或换窗）；动笔前先花 3 秒实读真实源码参数再派活：
 
 ```text
 [ANCHOR-ONLY BRIEF] Lane: <FAST_LOCAL | EXPLORE_SMALL_N | LIGHT_POST_CHECK | FULL_BLIND_GATE>

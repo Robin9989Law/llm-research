@@ -4,12 +4,12 @@
   <p><strong>把“防泄题、防假阳、防空转、防口嗨”落到确定性程序上的轻量科研防坑工具包</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v0.13.2-2563eb?style=flat-square" alt="version v0.13.2" />
+    <img src="https://img.shields.io/badge/version-v0.13.3-2563eb?style=flat-square" alt="version v0.13.3" />
     <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
-    <img src="https://img.shields.io/badge/rules-4.3_KB_slim-0d9488?style=flat-square" alt="4.3 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-150_passed-15803d?style=flat-square" alt="150 passed" />
+    <img src="https://img.shields.io/badge/rules-5.5_KB_slim-0d9488?style=flat-square" alt="5.5 KB slim rules" />
+    <img src="https://img.shields.io/badge/tests-151_passed-15803d?style=flat-square" alt="151 passed" />
   </p>
 
   <p>
@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> **轻量高信噪设计（`v0.13.2`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `4,360 B`（`~4.3 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
+> **轻量高信噪设计（`v0.13.3`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `5,677 B`（`~5.5 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
 </details>
 
 - **先开框架，六步接力不绕弯**：一启动就拉齐 **主控（`Hydrogen`） / 独立盲审（`Neon`） / 远端 GPU（`Hydrogen`）** 三会话——所有立题想法、实验范围与设计、整理后的数据、绘图方案和论文大纲，全部遵守 **“主控牵头起草 → 评审把关过线 → 才进算力/呈现用户/逐块动笔”**，彻底隔绝单窗口顺着作者瞎圆的惯性。
-- **省 Token 四档分流**：**快车道**（纯 UI/文案/非核心单测，免盲审）· **探索小样本快测车道**（闲置测试卡非 Holdout `N<=32` 隔离先测后评、探索数值禁入冻结正文，收敛后 `N>32` 必经盲审签 `GO_SMOKE`/`GO_FULL`）· **轻审车道**（局部明确补丁，省前审）· **全套双盲**（防泄露/正式 `N>32` 主跑/统计必走全门禁）；跨会话统一只传 `commit SHA` 与 `文件:行号` 锚点。
+- **省 Token 四档分流与防空转硬规**：**快车道**（纯 UI/文案/非核心单测，免盲审）· **探索小样本快测车道**（闲置测试卡非 Holdout `N<=32` 隔离先测后评、收敛前零消耗盲审额度、探索数值禁入冻结正文，`N>32` 必经盲审签 `GO_SMOKE`/`GO_FULL`）· **轻审车道**（局部明确补丁，省前审）· **全套双盲**（防泄露/正式 `N>32` 主跑/统计必走全门禁）；等待 `invoke_subagent`/`send_message` 依靠系统自动唤醒，**禁设 `schedule` 轮询或派子智能体偷看**（`schedule` 仅限远端 `*/25` GPU 保活）；子智能体按 `research`/`flash_lite`（只读）、`flash`（改码/`pytest`/汇总）、`High`（`GO_PLAN`/`GO_FULL`/`GO_CLOSEOUT` 红线拍板）分级并**一任务一弃**；主窗 `~80k–100k Token` 早换窗，跨窗只传结论标签、`commit SHA` 与 `file:line` 锚点。
 
 ---
 
@@ -121,8 +121,8 @@ flowchart LR
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`1,483 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话”。
-- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.2` 瘦身版 `4,360 B` / `~4.3 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `55.6%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律与 `reviews/` 只读隔离。
-- **全仓单测（13 个测试模块，150 项用例）**：
+- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.3` 精简版 `5,677 B` / `~5.5 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `42.2%` 上下文占用，完整保留立题六准则、实验五原则、对抗审查八铁律、`reviews/` 只读隔离与省 Token 防空转硬规。
+- **全仓单测（13 个测试模块，151 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```
@@ -205,7 +205,7 @@ python3 ~/.gemini/config/plugins/llm-research/skills/mock-review-and-rebuttal/sc
 ### 第三步：已经在跑半路的老项目怎么无痛接入？
 
 如果你的项目已经运行到一半（根目录散着 `src/`、`tests/`、`scripts/`、`experiments/`、`outputs/`、`reviews/`），**千万不要在三会话并发跑卡中途强行大规模搬文件夹**：
-1. **保持原有目录继续跑**：`v0.13.2` 不设强制目录检查，现有目录不会报错打断你；
+1. **保持原有目录继续跑**：`v0.13.3` 不设强制目录检查，现有目录不会报错打断你；
 2. **只先立住两根地基**：① 把真正的盲测评估登记到 `.research/holdout_access.jsonl`；② 坚持盲审写 `reviews/*.md`（只读）、整改回复另写 `*_response.md`；
 3. **等闲置窗口期再参考整理**：需要规整文件夹或开新仓库时，按需对照 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) 整理即可。
 

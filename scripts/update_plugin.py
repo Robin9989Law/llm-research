@@ -50,6 +50,7 @@ REQUIRED_MANIFEST_FILES = (
     "hooks.json",
     "scripts/install.sh",
     "scripts/ensure_global_rules.py",
+    "scripts/pretool_guardrails.py",
     "scripts/update_plugin.py",
     "global-rules/epistemic-discipline.md",
 )

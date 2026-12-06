@@ -7,5 +7,40 @@
         "timeout": 5
       }
     ]
+  },
+  "llm-research-redline-guardrails": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^schedule$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import os, pathlib, runpy, sys\ngh = os.environ.get(\"GEMINI_HOME\")\nfor r in [os.environ.get(\"PLUGIN_ROOT\"), os.environ.get(\"AGY_PLUGIN_ROOT\"), os.path.join(gh, \"config\", \"plugins\", \"llm-research\") if gh else None, os.path.expanduser(\"~/.gemini/config/plugins/llm-research\"), \".agents/plugins/llm-research\", \".\"]:\n    if r:\n        p = pathlib.Path(r) / \"scripts\" / \"pretool_guardrails.py\"\n        if p.is_file():\n            try:\n                runpy.run_path(str(p), run_name=\"__main__\")\n            except SystemExit as e:\n                sys.exit(e.code if isinstance(e.code, int) else 0)\n            except Exception:\n                print(\"{\\\"decision\\\": \\\"allow\\\"}\")\n            sys.exit(0)\nprint(\"{\\\"decision\\\": \\\"allow\\\"}\")'",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import os, pathlib, runpy, sys\ngh = os.environ.get(\"GEMINI_HOME\")\nfor r in [os.environ.get(\"PLUGIN_ROOT\"), os.environ.get(\"AGY_PLUGIN_ROOT\"), os.path.join(gh, \"config\", \"plugins\", \"llm-research\") if gh else None, os.path.expanduser(\"~/.gemini/config/plugins/llm-research\"), \".agents/plugins/llm-research\", \".\"]:\n    if r:\n        p = pathlib.Path(r) / \"scripts\" / \"pretool_guardrails.py\"\n        if p.is_file():\n            try:\n                runpy.run_path(str(p), run_name=\"__main__\")\n            except SystemExit as e:\n                sys.exit(e.code if isinstance(e.code, int) else 0)\n            except Exception:\n                print(\"{\\\"decision\\\": \\\"allow\\\"}\")\n            sys.exit(0)\nprint(\"{\\\"decision\\\": \\\"allow\\\"}\")'",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "^(write_file|edit_file|mcp_agy-fast_fast_apply_edits)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import os, pathlib, runpy, sys\ngh = os.environ.get(\"GEMINI_HOME\")\nfor r in [os.environ.get(\"PLUGIN_ROOT\"), os.environ.get(\"AGY_PLUGIN_ROOT\"), os.path.join(gh, \"config\", \"plugins\", \"llm-research\") if gh else None, os.path.expanduser(\"~/.gemini/config/plugins/llm-research\"), \".agents/plugins/llm-research\", \".\"]:\n    if r:\n        p = pathlib.Path(r) / \"scripts\" / \"pretool_guardrails.py\"\n        if p.is_file():\n            try:\n                runpy.run_path(str(p), run_name=\"__main__\")\n            except SystemExit as e:\n                sys.exit(e.code if isinstance(e.code, int) else 0)\n            except Exception:\n                print(\"{\\\"decision\\\": \\\"allow\\\"}\")\n            sys.exit(0)\nprint(\"{\\\"decision\\\": \\\"allow\\\"}\")'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

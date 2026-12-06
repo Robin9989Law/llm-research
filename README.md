@@ -4,12 +4,12 @@
   <p><strong>把“防泄题、防假阳、防空转、防口嗨”落到确定性程序上的轻量科研防坑工具包</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v0.13.9-2563eb?style=flat-square" alt="version v0.13.9" />
+    <img src="https://img.shields.io/badge/version-v0.13.10-2563eb?style=flat-square" alt="version v0.13.10" />
     <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
     <img src="https://img.shields.io/badge/rules-7.5_KB_slim-0d9488?style=flat-square" alt="7.5 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-168_passed-15803d?style=flat-square" alt="168 passed" />
+    <img src="https://img.shields.io/badge/tests-208_passed-15803d?style=flat-square" alt="208 passed" />
   </p>
 
   <p>
@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> **轻量高信噪设计（`v0.13.9`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `7,678 B`（`~7.5 KB`），全部 6 份 `SKILL.md` 正文重构为场景化 `- [ ]` Checklist 后收口至 `<= 9,800 B`（总计 `49,492 B` → `42,319 B`，再缩减 `14.5%`，相比最早 `57,775 B` 累计缩减 `26.8%`，且均 `<= 55` 行），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
+> **轻量高信噪设计（`v0.13.10`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `7,678 B`（`~7.5 KB`），全部 6 份 `SKILL.md` 正文重构为场景化 `- [ ]` Checklist 后收口至 `<= 9,800 B`（总计 `49,492 B` → `42,319 B`，再缩减 `14.5%`，相比最早 `57,775 B` 累计缩减 `26.8%`，且均 `<= 55` 行），辅以 3 条零误伤 `PreToolUse` 硬锁钩子（`schedule` 防轮询、`DeleteConversation` 禁删对话、`reviews/*.md` 防覆写原件），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
 ---
 
@@ -121,8 +121,9 @@ flowchart LR
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`2,120 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌核原件、先测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据七成白话、防以偏概全与强阴性 `>= 5–6` 互异方向闸（串行单最优选＋后验重规划＋完一方向无论成败必兵分两路）”。
-- **科研专属规则与技能正文预算（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.9`）**：总规保持 `7,678 B`（`~7.5 KB`，相比早期 `9,829 B` 缩减 `21.9%`），完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔、串行单最优选后验重规划与完一方向无论成败兵分两路）、`reviews/` 只读隔离与省 Token 防空转硬规；`6` 份 `SKILL.md` 正文经场景化 Checklist 重构由 `49,492 B` 再压至 `42,319 B`（`-14.5%`，累计较 `57,775 B` `-26.8%`：`multi-session` `9,316 B`、`redline` `8,251 B`、`novelty` `7,653 B`、`colab` `7,401 B`、`writing` `5,435 B`、`mock-review` `4,263 B`）。
-- **全仓单测（13 个测试模块，168 项用例）**：
+- **科研专属规则与技能正文预算（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.10`）**：总规保持 `7,678 B`（`~7.5 KB`，相比早期 `9,829 B` 缩减 `21.9%`），完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔、串行单最优选后验重规划与完一方向无论成败兵分两路）、`reviews/` 只读隔离与省 Token 防空转硬规；`6` 份 `SKILL.md` 正文经场景化 Checklist 重构由 `49,492 B` 再压至 `42,319 B`（`-14.5%`，累计较 `57,775 B` `-26.8%`：`multi-session` `9,316 B`、`redline` `8,251 B`、`novelty` `7,653 B`、`colab` `7,401 B`、`writing` `5,435 B`、`mock-review` `4,263 B`）。
+- **`PreToolUse` 三条零误伤硬锁钩子（[`scripts/pretool_guardrails.py`](scripts/pretool_guardrails.py)）**：纯标准库、CWD 无关且 fail-open：① `schedule` 拦截等待子智能体/同行会话轮询闹钟（放行 `*/25` GPU 保活、`IsDaemon` 与用户显式 `/schedule`）；② `run_command` 拦截 `ConversationService/DeleteConversation` 调用并提示改用 `UpdateConversation` 归档（放行只读 `grep`/`rg`/`git`/`pytest`）；③ `write_file`/`edit_file`/`apply_edits` 对覆写或非盲审新建 `reviews/*.md` 弹窗 `ask` 确认（放行 `*_response.md` 与盲审新报告）。
+- **全仓单测（14 个测试模块，208 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```
@@ -205,7 +206,7 @@ python3 ~/.gemini/config/plugins/llm-research/skills/mock-review-and-rebuttal/sc
 ### 第三步：已经在跑半路的老项目怎么无痛接入？
 
 如果你的项目已经运行到一半（根目录散着 `src/`、`tests/`、`scripts/`、`experiments/`、`outputs/`、`reviews/`），**千万不要在三会话并发跑卡中途强行大规模搬文件夹**：
-1. **保持原有目录继续跑**：`v0.13.9` 不设强制目录检查，现有目录不会报错打断你；
+1. **保持原有目录继续跑**：`v0.13.10` 不设强制目录检查，现有目录不会报错打断你；
 2. **只先立住两根地基**：① 把真正的盲测评估登记到 `.research/holdout_access.jsonl`；② 坚持盲审写 `reviews/*.md`（只读）、整改回复另写 `*_response.md`；
 3. **等闲置窗口期再参考整理**：需要规整文件夹或开新仓库时，按需对照 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) 整理即可。
 

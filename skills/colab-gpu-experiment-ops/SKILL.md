@@ -20,6 +20,7 @@ description: >-
 - [ ] **模糊参数/超参不猜填，先追问确认**：学习率、batch size、采样/温度、生成长度、随机种子、切分路径或卡型有缺失或歧义时，先追问用户或预注册文档。
 - [ ] **外部基线锁 SHA 与烟雾先行**：复现 SOTA 必核对原论文与官方源码（锁精确 commit SHA）并与我方严格隔离；先主线后扩展，上卡前必过 `0` 算力（`pytest`、`--dry-run-scan-only`）与 `--smoke-test`/`--smoke-n`（零泄露、零 `NaN/Inf`）。
 - [ ] **等待期防空转与共享缓存 `N<=32` 串行快测**：待审 `HOLD` 仅做隔离预计算（`raw_generations`、`input_fingerprint`、`FAISS`、冻结 SHA 探针）及 `N<=32` 串行单最优选快测与**同路线 CPU/GPU 异步叠跑**（**跨方向路线串行推进** -> `./references/gpu_idle_and_shared_cache.md` §1–§2）；**严禁碰 Holdout**，**探索期具体数值严禁入冻结正文**，`N>32` 或正式结论必先签 `GO_SMOKE` / `GO_FULL`。
+- [ ] **正式跑卡 SHA 门禁**：启动 `N>32` 正式任务前跑 `python3 scripts/code_sha_gate.py verify --repo .`（`ast-scan --path <dir>` 查吞错/截断陷阱），确认工作区干净且 `reviews/*.md` 签发 SHA 对齐 `HEAD`。
 
 ## 场景 3：跑卡监控与“完一报一”门控
 
@@ -27,6 +28,7 @@ description: >-
 - [ ] **多臂消融与快筛执行“完一报一”门控（严禁同一超参无门控连跑）**：严格执行**“完一报一”逐格门控**——每完 1 格立即回传梯度比、表征塌缩（`cos`）、注意力占比、基线差与 `doc_headroom`；**未获主控门控确认前，禁止自动用同一超参连跑下一臂**（杜绝无门控连跑 `C1→C2→C3`）。若底座 `doc_headroom < 10 pp` 或梯度反伤，**立即停表止损并转切高余量任务**（标 `[底座/任务]`）；**跨方向路线串行推进**、**完一方向无论成败兵分两路**（深挖科学问题 vs 开辟新试错方向）及 `>= 5–6` 个互异方向分诊铁律见 `./references/gpu_idle_and_shared_cache.md` §2 与 `rules/AGENTS.md`。
 - [ ] **目标 `>= 80%` 利用率与 `G4`/`A100` 硬件隔离**：剩余显存充裕（如 `>= 24 GiB`）时保持 KV-cache 常驻显存并配 OOM 自动减半 batch size（不默认退化成慢速 CPU 卸载）；`G4`（`RTX PRO 6000 96GB`）FP64 极慢（`1:64`），绝不在 `G4` 重复跑 FP64 求解（加载 `A100` 拟合好的 `--mapper-ckpt` / `.pt`），在 `G4` 跑准确率评测必加 `--skip-ttft` 防污染 `A100-SXM4-80GB` TTFT 基准表。
 - [ ] **单格/单元完即全量拉回（严禁攒多格再拉）**：独立单元完成（`summary*.json` 或退出码 `0`），须在**当次 `*/25` 巡检内**立即将 `summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、日志及 `ckpt_lora_*` / `*.pt` 全量拉回本地双备份并核验非空；长任务按 `item_id` 逐条原子写入 `.jsonl` 并支持幂等 `--resume`。
+- [ ] **CU 与卡状态变更程序记账**：每次卡状态变更或计费节点用 `python3 scripts/cu_ledger.py append --account <acct> --gpu <gpu> --status <status>` 记入 `.research/cu_ledger.jsonl` 替代手改 `.md` 宽表。
 
 ## 场景 4：防回收撤离、异常处理与换窗交接
 

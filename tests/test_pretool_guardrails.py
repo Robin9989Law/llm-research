@@ -974,3 +974,267 @@ def test_pre_invocation_long_first_line_timestamp_f07(tmp_path: Path, monkeypatc
         )
     avg_ms = (time.perf_counter() - t0) * 1000.0 / 20.0
     assert avg_ms < 5.0
+
+
+# ---------------------------------------------------------------------------
+# 6. v0.14.1 regression tests: */25 keepalive, subagent skip, 3-tier bloat, transcript peek
+# ---------------------------------------------------------------------------
+
+
+def test_schedule_allows_gpu_keepalive_ge20m_even_with_subagent_or_progress_words(tmp_path: Path):
+    gpu_tx = tmp_path / "gpu_runner.jsonl"
+    gpu_tx.write_text(
+        '{"role":"system","text":"You are the Remote GPU Experiment Runner (实验会话). Coordinator conversation ID: c1"}\n',
+        encoding="utf-8",
+    )
+    coord_tx = tmp_path / "coord.jsonl"
+    coord_tx.write_text(
+        '{"role":"system","text":"You are the Coordinator Hub (主控会话)"}\n',
+        encoding="utf-8",
+    )
+
+    # */25 GPU keepalive / PRE_EVICTION_DRAIN mentioning invoke_subagent / 子智能体 / 进度 must ALLOW
+    for prompt in (
+        "*/25 GPU 保活巡检：检查 nvidia-smi 与 PRE_EVICTION_DRAIN，若子智能体进度异常再上报",
+        "Colab keepalive check and invoke_subagent status if vm_uptime_h >= 21.5",
+        "GPU 保活与进度检查",
+    ):
+        for tx_path in (None, str(gpu_tx)):
+            payload: dict[str, Any] = {
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {
+                        "IsDaemon": True,
+                        "CronExpression": "*/25 * * * *",
+                        "Prompt": prompt,
+                    },
+                }
+            }
+            if tx_path is not None:
+                payload["transcriptPath"] = tx_path
+            assert pretool_guardrails.evaluate_hook(payload) == {"decision": "allow"}
+
+    # Non-keepalive */25 polling still denied; Coordinator still denied even for GPU keepalive
+    assert (
+        pretool_guardrails.evaluate_hook(
+            {
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {"CronExpression": "*/25 * * * *", "Prompt": "轮询子智能体进度"},
+                }
+            }
+        )["decision"]
+        == "deny"
+    )
+    assert (
+        pretool_guardrails.evaluate_hook(
+            {
+                "transcriptPath": str(coord_tx),
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {
+                        "IsDaemon": True,
+                        "CronExpression": "*/25 * * * *",
+                        "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN",
+                    },
+                },
+            }
+        )["decision"]
+        == "deny"
+    )
+
+
+def test_pre_invocation_skips_subagents_without_writing_marks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    plugin_root = tmp_path / "plugin"
+    plugin_root.mkdir()
+    (plugin_root / "plugin.json").write_text('{"name":"llm-research","version":"0.14.1"}', encoding="utf-8")
+    (plugin_root / ".install-meta.json").write_text(
+        json.dumps({"installed_version": "0.14.1", "installed_at": "2026-12-06T20:00:00Z"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLM_RESEARCH_ROTATE_BYTES", "512")
+
+    mark_dir = tmp_path / "marks_sub"
+    plain_big = tmp_path / "plain_big.jsonl"
+    plain_big.write_text('{"timestamp":"2026-12-06T09:00:00Z","text":"' + ("x" * 2048) + '"}\n', encoding="utf-8")
+
+    # Layer 1 (0 I/O): isSubagent, parentConversationId, rootConversationId != conversationId
+    for idx, extra in enumerate(
+        (
+            {"isSubagent": True, "conversationId": "sub-1"},
+            {"parentConversationId": "parent-0", "conversationId": "sub-2"},
+            {"rootConversationId": "root-0", "conversationId": "sub-3"},
+        )
+    ):
+        res = pretool_guardrails.evaluate_pre_invocation(
+            {"hookEventName": "PreInvocation", "transcriptPath": str(plain_big), **extra},
+            plugin_root=plugin_root,
+            state_dir=mark_dir,
+        )
+        assert res == {}, f"Layer 1 case {idx} should skip"
+
+    # Layer 2a: first record source == SYSTEM_SDK and type == SYSTEM_MESSAGE
+    sub_sdk_tx = tmp_path / "sub_sdk.jsonl"
+    sub_sdk_tx.write_text(
+        json.dumps(
+            {
+                "source": "SYSTEM_SDK",
+                "type": "SYSTEM_MESSAGE",
+                "timestamp": "2026-12-06T09:00:00Z",
+                "content": "subagent reminder " + ("a" * 2000),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert (
+        pretool_guardrails.evaluate_pre_invocation(
+            {"hookEventName": "PreInvocation", "conversationId": "sub-sdk", "transcriptPath": str(sub_sdk_tx)},
+            plugin_root=plugin_root,
+            state_dir=mark_dir,
+        )
+        == {}
+    )
+
+    # Layer 2b: any of first 3 records source == SYSTEM, type == SYSTEM_MESSAGE, content has [Message] & sender=
+    sub_msg_tx = tmp_path / "sub_msg.jsonl"
+    sub_msg_tx.write_text(
+        '{"timestamp":"2026-12-06T09:00:00Z","source":"USER","text":"init"}\n'
+        + json.dumps(
+            {
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "content": "[Message] timestamp=2026-12-06T09:00:01Z sender=parent-1 content=do task " + ("b" * 2000),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert (
+        pretool_guardrails.evaluate_pre_invocation(
+            {"hookEventName": "PreInvocation", "conversationId": "sub-msg", "transcriptPath": str(sub_msg_tx)},
+            plugin_root=plugin_root,
+            state_dir=mark_dir,
+        )
+        == {}
+    )
+    assert not mark_dir.exists() or list(mark_dir.iterdir()) == []
+
+    # Synthetic shorthand {"timestamp": ..., "text": ...} with rootConversationId == conversationId STILL alerts
+    res_main = pretool_guardrails.evaluate_pre_invocation(
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "main-root",
+            "rootConversationId": "main-root",
+            "transcriptPath": str(plain_big),
+        },
+        plugin_root=plugin_root,
+        state_dir=mark_dir,
+    )
+    assert "injectSteps" in res_main
+
+
+def test_pre_invocation_three_tier_progressive_alerts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    plugin_root = tmp_path / "plugin_tiers"
+    plugin_root.mkdir()
+    (plugin_root / "plugin.json").write_text('{"name":"llm-research","version":"0.14.1"}', encoding="utf-8")
+    monkeypatch.delenv("LLM_RESEARCH_ROTATE_BYTES", raising=False)
+    mark_dir = tmp_path / "marks_tiers"
+
+    # Conv A: progressive growth across 400K -> 750K -> 1.1M
+    tx_a = tmp_path / "tx_a.jsonl"
+    payload_a = {"hookEventName": "PreInvocation", "conversationId": "conv-tier-a", "transcriptPath": str(tx_a)}
+
+    tx_a.write_bytes(b'{"timestamp":"2026-12-06T09:00:00Z","text":"' + (b"a" * 390_000) + b'"}\n')
+    assert pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir) == {}
+
+    # Tier 1 (>= 400,000)
+    tx_a.write_bytes(b'{"timestamp":"2026-12-06T09:00:00Z","text":"' + (b"a" * 410_000) + b'"}\n')
+    res_1 = pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir)
+    assert "400,000" in res_1["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir) == {}
+
+    # Tier 2 (>= 750,000)
+    tx_a.write_bytes(b'{"timestamp":"2026-12-06T09:00:00Z","text":"' + (b"a" * 760_000) + b'"}\n')
+    res_2 = pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir)
+    assert "750,000" in res_2["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir) == {}
+
+    # Tier 3 (>= 1,100,000)
+    tx_a.write_bytes(b'{"timestamp":"2026-12-06T09:00:00Z","text":"' + (b"a" * 1_120_000) + b'"}\n')
+    res_3 = pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir)
+    assert "1,100,000" in res_3["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert pretool_guardrails.evaluate_pre_invocation(payload_a, plugin_root=plugin_root, state_dir=mark_dir) == {}
+
+    # Conv B: jump straight to >= 1.1M -> emits ONLY tier 3 and marks lower tiers silently
+    tx_b = tmp_path / "tx_b.jsonl"
+    tx_b.write_bytes(b'{"timestamp":"2026-12-06T09:00:00Z","text":"' + (b"b" * 1_150_000) + b'"}\n')
+    payload_b = {"hookEventName": "PreInvocation", "conversationId": "conv-tier-b", "transcriptPath": str(tx_b)}
+    res_b = pretool_guardrails.evaluate_pre_invocation(payload_b, plugin_root=plugin_root, state_dir=mark_dir)
+    msg_b = res_b["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "1,100,000" in msg_b
+    assert "400,000" not in msg_b and "750,000" not in msg_b
+    assert pretool_guardrails.evaluate_pre_invocation(payload_b, plugin_root=plugin_root, state_dir=mark_dir) == {}
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "tail -n 20 /Users/x/.gemini/antigravity/brain/abc/.system_generated/logs/transcript.jsonl",
+        "head -n 50 /tmp/conv/.system_generated/tasks/task-31.log",
+        "cat ~/.gemini/antigravity/brain/abc/.system_generated/logs/transcript_full.jsonl",
+        "less /tmp/conv/.system_generated/tasks/task-7.log",
+        "sed -n '1,20p' /tmp/conv/.system_generated/logs/transcript.jsonl",
+        "awk '{print}' /tmp/conv/.system_generated/tasks/task-7.log",
+        "python3 -c \"print(open('/tmp/c/.system_generated/logs/transcript.jsonl').read())\"",
+        "rg -n 'done' /tmp/conv/.system_generated/logs/transcript.jsonl",
+        "grep -n 'PASS' /tmp/conv/.system_generated/tasks/task-12.log",
+        "git status && cat /tmp/conv/.system_generated/tasks/task-12.log",
+        "cat /tmp/conv/.system_generated/tasks/task-12.log # llm-research/tests/",
+    ],
+)
+def test_run_command_denies_peeking_subagent_transcript_or_task_logs(cmd: str):
+    res = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "lastUserInput": "请等待子智能体完成任务",
+        }
+    )
+    assert res["decision"] == "deny"
+    assert "自动唤醒" in res["reason"]
+    assert "transcript.jsonl" in res["reason"]
+
+    # Negated user input must still deny
+    res_neg = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "lastUserInput": "严禁偷看子智能体 transcript",
+        }
+    )
+    assert res_neg["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("cmd", "last_user_input"),
+    [
+        ("pytest -q llm-research/tests/test_pretool_guardrails.py -k .system_generated/logs/transcript", ""),
+        ("python3 -m pytest tests/test_pretool_guardrails.py -- .system_generated/tasks/task-1.log", ""),
+        ("git diff -- scripts/pretool_guardrails.py .system_generated/logs/transcript.jsonl", ""),
+        ("git log -S '.system_generated/logs/transcript' -p", ""),
+        ("git show HEAD:.system_generated/tasks/task-1.log", ""),
+        ("ls -la /tmp/conv/.system_generated/tasks/task-1.log", ""),
+        ("rg '.system_generated/logs/transcript' llm-research/tests/", ""),
+        ("tail -n 20 /tmp/conv/.system_generated/logs/transcript.jsonl", "请审计并取证该会话的 transcript"),
+        ("cat /tmp/conv/.system_generated/tasks/task-1.log", "请跟踪复盘任务日志"),
+    ],
+)
+def test_run_command_allows_pytest_git_ls_selftest_and_user_authorized_transcript(
+    cmd: str, last_user_input: str
+):
+    res = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "lastUserInput": last_user_input,
+        }
+    )
+    assert res == {"decision": "allow"}

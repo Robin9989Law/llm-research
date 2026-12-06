@@ -271,7 +271,7 @@ Delegate via `invoke_subagent`:
 2. Sync remote code cleanly to `<commit_sha>`:
    - If remote workspace has `.git`: `git fetch origin && git checkout <branch> && git pull --ff-only` -> confirm `HEAD == <commit_sha>`.
    - If remote Colab workspace has no `.git` (e.g. `/content/<repo>`): upload/extract `git archive <commit_sha>` and verify 100% file parity (0 mismatches) against local `<commit_sha>`.
-3. Run `<python_or_venv> -m pytest -q` and `--dry-run-scan-only --seed <smoke_seed>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`.
+3. Run `<python_or_venv> -m pytest -q`, `--dry-run-scan-only --seed <smoke_seed>`, and `python3 scripts/code_sha_gate.py ast-scan --path <src_dir>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`. Log GPU state/CU transitions via `python3 scripts/cu_ledger.py append --account <acct> --gpu <gpu> --status <status>` (and NEVER use `run_command` to peek at subagent `transcript.jsonl` or `.system_generated/tasks/task-*.log` — 严禁 `run_command` 偷看子智能体 `transcript.jsonl` 或任务日志，等待自动唤醒即可).
 4. Optional `Safe GPU-Prep` (评审等待期防显卡空转 — run ONLY if a GPU is already provisioned, keeping output dirs clean and isolated from `<commit_sha>`):
    - First-priority default upon acquiring ANY GPU (even before instructions or sign-off arrive): immediately pre-pull model weights, tokenizers, and non-Holdout base cache to local disk — 任何一张卡一抢到手，不管后续指令是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收.
    - Allowed safe GPU tasks:
@@ -293,7 +293,7 @@ Delegate via `invoke_subagent`:
 
 ```text
 [STATE: SMOKE-GATE LAUNCH] Reviewer `<reviewer_session_id>` signed off `<commit_sha>`.
-Confirm `HEAD == <commit_sha>`, then run ONLY the small-N smoke:
+Confirm `HEAD == <commit_sha>` via `python3 scripts/code_sha_gate.py verify --repo .` (and update CU ledger with `python3 scripts/cu_ledger.py append --account <acct> --gpu <gpu> --status running`), then run ONLY the small-N smoke:
 - Command: `<cmd> --smoke-n <N_smoke> --seed <smoke_seed> --output-dir <smoke_out_dir>`
 Return for Smoke Audit before scaling:
 - Exact output JSON/JSONL paths
@@ -378,6 +378,7 @@ Reviewer Archive (只读原件): `<reviews/YYYY-MM-DD_<stage>_review.md>`
 四、下一步门禁指令：
 - GPU 状态：`<HOLD | AUTHORIZE_SMOKE | AUTHORIZE_FULL | CLOSEOUT_ARCHIVED>`
 - 执行方回复要求：请将回应写入独立 `<reviews/YYYY-MM-DD_*_response.md>`，勿修改评审原件。
+- 盲审回传精简规范：`send_message` 仅发精简摘要卡（结论标签、`commit SHA`、`file:line`、实测计数与 1–2 句因果，禁发长正文/长日志），完整详尽评审正文仍独立写入 `reviews/*.md`。
 ```
 
 ---

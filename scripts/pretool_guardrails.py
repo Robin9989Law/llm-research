@@ -69,7 +69,7 @@ _NON_USER_REMINDER_TARGET_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Guardrail 2: DeleteConversation RPC/HTTP invocation detection
+# Guardrail 2: DeleteConversation RPC/HTTP & subagent transcript/task-log peek detection
 _DELETE_CONV_RE = re.compile(r"DeleteConversation")
 _DELETE_CONV_ENDPOINT_RE = re.compile(
     r"(?:ConversationService|LanguageServerService)/DeleteConversation",
@@ -78,6 +78,20 @@ _HTTP_CONTEXT_RE = re.compile(
     r"\b(?:curl|wget|urllib|requests|httpx|aiohttp|grpcurl|http|POST|ANTIGRAVITY_LS_ADDRESS)\b|http\.client|https?://|fetch\(",
     re.IGNORECASE,
 )
+_TRANSCRIPT_OR_TASK_LOG_RE = re.compile(
+    r"\.system_generated[\\/](?:logs[\\/]transcript|tasks[\\/]task-)",
+    re.IGNORECASE,
+)
+_TRANSCRIPT_USER_AUTH_RE = re.compile(
+    r"transcript|跟踪|取证|复盘|审计",
+    re.IGNORECASE,
+)
+_TRANSCRIPT_AUTH_NEGATION_RE = re.compile(
+    r"(?:禁止|严禁|不要|勿|不可|不得|别|切勿|do\s+not|don't|never|forbid(?:den)?)"
+    r"[^\n，,。.;；!！?？]{0,24}(?:transcript|跟踪|取证|复盘|审计|偷看)",
+    re.IGNORECASE,
+)
+_SELF_TEST_CMD_RE = re.compile(r"(?:^|[\s'\"/])llm-research/tests/", re.IGNORECASE)
 _SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||(?<![<>])&(?!>)|[|;\n])\s*")
 _SAFE_READONLY_CMDS = frozenset(
     {
@@ -356,12 +370,12 @@ def _check_schedule(args: dict[str, Any], payload: dict[str, Any]) -> dict[str, 
     if cron_expr:
         interval_min = _cron_min_interval_minutes(cron_expr)
         if interval_min is not None and interval_min >= MIN_GPU_KEEPALIVE_CRON_MINUTES:
+            if _GPU_KEEPALIVE_PROMPT_RE.search(prompt):
+                return ALLOW_RESULT
             if _POLLING_PROMPT_RE.search(prompt):
                 return _deny(
                     "等待子智能体或同行会话回传时系统会自动唤醒，严禁使用 schedule 设轮询闹钟。"
                 )
-            if _GPU_KEEPALIVE_PROMPT_RE.search(prompt):
-                return ALLOW_RESULT
             if not _GPU_TOKEN_GRAB_OR_WAIT_RE.search(prompt):
                 return ALLOW_RESULT
             return _deny(
@@ -475,9 +489,72 @@ def _is_safe_readonly_or_meta_command(cmd: str) -> bool:
     return True
 
 
-def _check_run_command(args: dict[str, Any]) -> dict[str, str]:
+def _is_excluded_transcript_peek_cmd(cmd: str) -> bool:
+    """Return True only when every command segment is pytest/git-meta/ls or a tests/ self-test."""
+    stripped = _strip_shell_quotes(cmd)
+    if any(tok in stripped for tok in ("$(", "`", "<(", ">(")):
+        return False
+
+    segments = [seg.strip() for seg in _SHELL_SEP_RE.split(stripped) if seg.strip()]
+    if not segments:
+        return False
+
+    for seg in segments:
+        tokens = seg.split()
+        idx = 0
+        while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
+            idx += 1
+        while idx < len(tokens) and tokens[idx] == "env":
+            idx += 1
+            while idx < len(tokens) and (
+                tokens[idx].startswith("-")
+                or ("=" in tokens[idx] and not tokens[idx].startswith("-"))
+            ):
+                if tokens[idx] == "-u" and idx + 1 < len(tokens):
+                    idx += 2
+                else:
+                    idx += 1
+        if idx >= len(tokens):
+            continue
+
+        exe = posixpath.basename(tokens[idx])
+        rest = tokens[idx + 1 :]
+        if exe in ("pytest", "py.test", "ls", "cd"):
+            continue
+        if exe == "git":
+            sub = next((tok for tok in rest if not tok.startswith("-")), "")
+            if sub in ("diff", "log", "show", "status", "commit"):
+                continue
+            return False
+        if exe in ("python", "python3") and len(rest) >= 2 and rest[0] == "-m" and rest[1] in ("pytest", "py.test"):
+            continue
+        return False
+    return True
+
+
+def _check_run_command(
+    args: dict[str, Any], payload: dict[str, Any] | None = None
+) -> dict[str, str]:
     cmd = _as_str(args.get("CommandLine"))
-    if not cmd or not _DELETE_CONV_RE.search(cmd):
+    if not cmd:
+        return ALLOW_RESULT
+
+    if _TRANSCRIPT_OR_TASK_LOG_RE.search(cmd):
+        last_user_input = _as_str(payload.get("lastUserInput")) if isinstance(payload, dict) else ""
+        user_authorized = bool(
+            last_user_input
+            and _TRANSCRIPT_USER_AUTH_RE.search(last_user_input)
+            and not _TRANSCRIPT_AUTH_NEGATION_RE.search(last_user_input)
+        )
+        is_self_test = bool(_SELF_TEST_CMD_RE.search(cmd)) and not _TRANSCRIPT_OR_TASK_LOG_RE.search(
+            _strip_shell_quotes(cmd)
+        )
+        if not user_authorized and not is_self_test and not _is_excluded_transcript_peek_cmd(cmd):
+            return _deny(
+                "等待子智能体自动唤醒即可，严禁偷看子智能体 `transcript.jsonl` 或任务日志进度。"
+            )
+
+    if not _DELETE_CONV_RE.search(cmd):
         return ALLOW_RESULT
 
     if _is_safe_readonly_or_meta_command(cmd):
@@ -633,10 +710,25 @@ _TS_FALLBACK_RE = re.compile(
 )
 
 
-def _read_transcript_start_ts(transcript_path: str) -> float | None:
+def _content_contains_message_sender(content: Any) -> bool:
+    if isinstance(content, str):
+        return "[Message]" in content and "sender=" in content
+    if content is None:
+        return False
+    try:
+        dumped = json.dumps(content, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return False
+    return "[Message]" in dumped and "sender=" in dumped
+
+
+def _inspect_transcript_head(transcript_path: str) -> tuple[bool, float | None]:
+    """Read first 3 transcript lines once to detect subagent transcripts and start timestamp."""
     max_read_chars = 262_144
     remaining = max_read_chars
     chunks: list[str] = []
+    start_ts: float | None = None
+    record_idx = 0
     try:
         with open(transcript_path, "r", encoding="utf-8", errors="replace") as fh:
             for _ in range(3):
@@ -650,28 +742,50 @@ def _read_transcript_start_ts(transcript_path: str) -> float | None:
                 if not stripped:
                     continue
                 chunks.append(stripped)
+                cur_idx = record_idx
+                record_idx += 1
                 try:
                     obj = json.loads(stripped)
                 except (json.JSONDecodeError, ValueError):
                     continue
                 if not isinstance(obj, dict):
                     continue
-                for key in ("timestamp", "createTime", "createdAt", "ts", "time"):
-                    parsed = _parse_iso_ts(obj.get(key))
-                    if parsed is not None:
-                        return parsed
+                src = obj.get("source")
+                rec_type = obj.get("type")
+                if cur_idx == 0 and src == "SYSTEM_SDK" and rec_type == "SYSTEM_MESSAGE":
+                    return True, None
+                if (
+                    src == "SYSTEM"
+                    and rec_type == "SYSTEM_MESSAGE"
+                    and _content_contains_message_sender(obj.get("content"))
+                ):
+                    return True, None
+                if start_ts is None:
+                    for key in ("timestamp", "createTime", "createdAt", "ts", "time"):
+                        parsed = _parse_iso_ts(obj.get(key))
+                        if parsed is not None:
+                            start_ts = parsed
+                            break
     except OSError:
-        return None
+        return False, None
 
-    for chunk in chunks:
-        for match in _TS_FALLBACK_RE.finditer(chunk):
-            raw_val: Any = match.group(1)
-            if raw_val is None and match.group(2) is not None:
-                raw_val = float(match.group(2))
-            parsed = _parse_iso_ts(raw_val)
-            if parsed is not None:
-                return parsed
-    return None
+    if start_ts is None:
+        for chunk in chunks:
+            for match in _TS_FALLBACK_RE.finditer(chunk):
+                raw_val: Any = match.group(1)
+                if raw_val is None and match.group(2) is not None:
+                    raw_val = float(match.group(2))
+                parsed = _parse_iso_ts(raw_val)
+                if parsed is not None:
+                    start_ts = parsed
+                    break
+            if start_ts is not None:
+                break
+    return False, start_ts
+
+
+def _read_transcript_start_ts(transcript_path: str) -> float | None:
+    return _inspect_transcript_head(transcript_path)[1]
 
 
 def _read_install_meta_fast(
@@ -741,33 +855,57 @@ def evaluate_pre_invocation(
     gemini_home: Path | str | None = None,
     state_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Check transcript bloat and post-start plugin upgrades (<1 ms, fail-open to {})."""
+    """Check transcript bloat (3 tiers) and post-start plugin upgrades (<1 ms, fail-open to {})."""
     try:
         if not isinstance(payload, dict):
             return {}
+        if payload.get("isSubagent") is True:
+            return {}
+        if _as_str(payload.get("parentConversationId")).strip():
+            return {}
+        conv_id_raw = _as_str(payload.get("conversationId")).strip()
+        root_conv_id = _as_str(payload.get("rootConversationId")).strip()
+        if root_conv_id and root_conv_id != conv_id_raw:
+            return {}
+
         transcript_path = _as_str(payload.get("transcriptPath"))
         if not transcript_path or not os.path.isfile(transcript_path):
             return {}
 
-        conv_id = _as_str(payload.get("conversationId")) or transcript_path
-        threshold = _get_rotate_threshold_bytes()
+        is_subagent, session_start_ts = _inspect_transcript_head(transcript_path)
+        if is_subagent:
+            return {}
+
+        conv_id = conv_id_raw or transcript_path
+        base_threshold = _get_rotate_threshold_bytes()
         mark_dir = _resolve_mark_dir(state_dir)
 
         alerts: list[str] = []
 
         tx_size = os.path.getsize(transcript_path)
-        if tx_size >= threshold:
-            if _try_claim_once_marker(mark_dir, conv_id, f"bloat_{threshold}"):
-                alerts.append(
-                    f"当前会话转录已达 {tx_size:,} B（>= 阈值 {threshold:,} B），接近上下文膨胀/自动压缩失忆区。"
-                )
+        tier1_bytes = base_threshold
+        tier2_bytes = max(750_000, int(base_threshold * 1.875))
+        tier3_bytes = max(1_100_000, int(base_threshold * 2.75))
+        tiers = (
+            ("bloat_1100k", tier3_bytes, "严重上下文膨胀/高危自动压缩区（第 3 档）"),
+            ("bloat_750k", tier2_bytes, "重度上下文膨胀区（第 2 档）"),
+            ("bloat_400k", tier1_bytes, "接近上下文膨胀/自动压缩失忆区（第 1 档）"),
+        )
+        for idx, (reason_key, tier_bytes, tier_desc) in enumerate(tiers):
+            if tx_size >= tier_bytes:
+                if _try_claim_once_marker(mark_dir, conv_id, reason_key):
+                    alerts.append(
+                        f"当前会话转录已达 {tx_size:,} B（>= {tier_desc}阈值 {tier_bytes:,} B）。"
+                    )
+                    for lower_key, _, _ in tiers[idx + 1 :]:
+                        _try_claim_once_marker(mark_dir, conv_id, lower_key)
+                break
 
         eff_root = _resolve_plugin_root(plugin_root)
         meta = _read_install_meta_fast(eff_root, gemini_home=gemini_home)
         installed_at_ts = _parse_iso_ts(meta.get("installed_at"))
         installed_version = _as_str(meta.get("installed_version")) or "unknown"
         if installed_at_ts is not None:
-            session_start_ts = _read_transcript_start_ts(transcript_path)
             if session_start_ts is not None and installed_at_ts > session_start_ts:
                 reason_key = f"upgrade_{installed_version}_{int(installed_at_ts)}"
                 if _try_claim_once_marker(mark_dir, conv_id, reason_key):
@@ -813,7 +951,7 @@ def evaluate_hook(payload: Any) -> dict[str, Any]:
     if tool_name == "schedule":
         return _check_schedule(args, payload)
     if tool_name == "run_command":
-        return _check_run_command(args)
+        return _check_run_command(args, payload)
     if tool_name in _WRITE_TOOLS:
         return _check_reviews_write(tool_name, args, payload)
     return ALLOW_RESULT

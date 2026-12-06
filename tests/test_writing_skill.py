@@ -213,3 +213,40 @@ def test_no_forbidden_corpus_spam_cv_bloat_or_forced_british_spelling():
             assert token.lower() not in lowered, f"Forbidden token {token!r} found in {path.name}"
         for pat in forbidden_regex:
             assert not re.search(pat, text), f"Forbidden pattern {pat!r} found in {path.name}"
+
+
+# ---------------------------------------------------------------------------
+# 6. Six-section structure & 5-figure (Fig. 1 mechanism diagram) spec
+# ---------------------------------------------------------------------------
+
+
+def test_six_section_manuscript_and_five_figure_spec():
+    skill = _read(SKILL_PATH)
+    section_tone = _read(SECTION_TONE_PATH)
+    fig_guide = _read(REPO_ROOT / "skills" / "experiment-redline-audit" / "references" / "figure_and_reporting_stats.md")
+
+    assert len(skill.splitlines()) <= 100
+    fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill, flags=re.DOTALL)
+    assert fm_match is not None
+    assert len(fm_match.group(2).encode("utf-8")) <= 8500
+
+    for doc in (skill, section_tone):
+        for sec in (
+            "1. Introduction",
+            "2. Related works",
+            "3. Methodology",
+            "4. Experiment results",
+            "5. Discussion",
+            "6. Conclusion",
+        ):
+            assert sec in doc, f"Missing section {sec!r}"
+        assert "纯段落" in doc
+        assert "严禁编号列表与项目符号" in doc
+        assert "三七开" in doc
+        assert "30%" in doc and "70%" in doc
+        assert "Limitations" in doc and "Future works" in doc
+        assert "5` 张图" in doc
+        assert "Fig. 1" in doc and "全文机制图" in doc
+
+    assert "5` 张图" in fig_guide
+    assert "Fig. 1" in fig_guide and "全文机制图" in fig_guide

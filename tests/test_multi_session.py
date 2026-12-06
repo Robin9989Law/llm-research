@@ -942,8 +942,8 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
 def test_all_six_skills_scenario_checklists_budgets_and_nit01():
     caps = (
         (SKILL_PATH, 10000),
-        (REDLINE_SKILL_PATH, 9200),
-        (COLAB_SKILL_PATH, 8300),
+        (REDLINE_SKILL_PATH, 8800),
+        (COLAB_SKILL_PATH, 8100),
         (NOVELTY_SKILL_PATH, 7900),
         (WRITING_SKILL_PATH, 8500),
         (MOCK_REVIEW_SKILL_PATH, 6500),
@@ -951,6 +951,7 @@ def test_all_six_skills_scenario_checklists_budgets_and_nit01():
     total_body_bytes = 0
     for path, cap in caps:
         text = path.read_text(encoding="utf-8")
+        assert len(text.splitlines()) <= 100, f"{path.name} exceeded 100 lines"
         fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
         assert fm_match is not None, f"Missing frontmatter in {path}"
         body = fm_match.group(2)
@@ -969,3 +970,20 @@ def test_all_six_skills_scenario_checklists_budgets_and_nit01():
     novelty_text = NOVELTY_SKILL_PATH.read_text(encoding="utf-8")
     assert "../experiment-redline-audit/references/redlines_and_cli_guide.md" in novelty_text
     assert "`experiment-redline-audit` `§5`" not in novelty_text
+
+    # v0.14.1 CLI adoption & template pointers
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    assert "python3 scripts/code_sha_gate.py verify --repo ." in colab_text
+    assert "python3 scripts/cu_ledger.py append" in colab_text
+
+    redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
+    assert "python3 scripts/code_sha_gate.py verify --repo ." in redline_text
+    assert "python3 scripts/code_sha_gate.py ast-scan" in redline_text
+
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+    sec_c = _extract_section(handoff_text, "(c)")
+    sec_e = _extract_section(handoff_text, "(e)")
+    assert "code_sha_gate.py verify" in sec_c
+    assert "cu_ledger.py append" in sec_c
+    assert "transcript.jsonl" in sec_c
+    assert "精简摘要卡" in sec_e and "reviews/*.md" in sec_e

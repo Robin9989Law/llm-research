@@ -14,6 +14,8 @@ description: >-
 - [ ] **严禁弱结果偷写成 `comparable`**：实验结果弱于基线时，未预注册双单侧等效性检验（TOST）或非劣效边界（non-inferiority margin），严禁粉饰为 `"comparable"`，须如实写差距与置信区间。
 - [ ] **严禁拔高主张或编造事实**：相关性不写成因果，探索结果不冒充主结论，严禁编造数字、DOI、登录号、统计量或参考文献。
 - [ ] **尊重目标会刊规格与拼写统一**：不套单一期刊死板字数锁，按目标 ML/LLM 顶会或期刊（NeurIPS/ICML/ICLR/ACL/EMNLP/Nature Machine Intelligence/Nature）页数、字数与双盲匿名要求执行，全稿保持英式或美式拼写统一。
+- [ ] **正文六段式体裁与纯段落规范**：除目标刊物另有硬性模板要求外，正文固定为六段式——`1. Introduction`（纯段落，**严禁编号列表与项目符号** `bullet points / itemize`）、`2. Related works`（段落式批判评述）、`3. Methodology`（理论推导＋实验设置，尽量段落格式）、`4. Experiment results`（**严格三七开分析法**：30% 关键定量数据完整句在前＋70% 机制因果归因与边界在后，尽量段落格式）、`5. Discussion`（扩展讨论，段落格式）、`6. Conclusion`（总结＋五步 Limitations＋Future works，段落格式 -> `./references/section_and_tone.md` §1.3）。
+- [ ] **全篇约 `5` 张图与 `Fig. 1` 全文机制图**：全篇配图默认控制在**约 `5` 张图**（单图一结论），其中**第 `1` 张图（`Fig. 1`）固定为全文机制图**（总览全篇核心问题、闭环机制与对照主线）。
 - [ ] **先大纲过审，再逐块写、逐块评**：主控先整理大纲、核心论点与锁定数据/图表索引交独立盲审确认主张边界（`EXACT` / `NARROWER`）；过审后逐小节起草、跑 `audit_paper.py` 自检，并按 `rules/AGENTS.md` 对大纲及每块交付物新派 `1` 个全新零先验只读 `invoke_subagent` 盲审收敛后再写下一块。
 - [ ] **锁定主线论证与术语台账（Terminology Ledger）**：先写清 `In [问题/系统], we show [核心推进] using [方法], supported by [实证证据], with [适用边界]`（写不出则先补论证缺口）；抽取方法/模型/数据集/指标/符号锁定唯一标准写法，**术语一致性高于修辞变化**。
 - [ ] **缺失信息双占位门禁**：缺实验/基线/统计/边界写 `[Evidence needed: 具体缺失项]`；缺作者/基金/伦理/DOI/仓库链接写 `[AUTHOR_INPUT_NEEDED: 具体缺失项]` 并汇总交付清单。

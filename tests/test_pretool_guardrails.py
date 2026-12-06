@@ -1096,31 +1096,57 @@ def test_pre_invocation_skips_subagents_without_writing_marks(tmp_path: Path, mo
         == {}
     )
 
-    # Layer 2b: any of first 3 records source == SYSTEM, type == SYSTEM_MESSAGE, content has [Message] & sender=
-    sub_msg_tx = tmp_path / "sub_msg.jsonl"
-    sub_msg_tx.write_text(
-        '{"timestamp":"2026-12-06T09:00:00Z","source":"USER","text":"init"}\n'
-        + json.dumps(
-            {
-                "source": "SYSTEM",
-                "type": "SYSTEM_MESSAGE",
-                "content": "[Message] timestamp=2026-12-06T09:00:01Z sender=parent-1 content=do task " + ("b" * 2000),
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    assert (
-        pretool_guardrails.evaluate_pre_invocation(
-            {"hookEventName": "PreInvocation", "conversationId": "sub-msg", "transcriptPath": str(sub_msg_tx)},
-            plugin_root=plugin_root,
-            state_dir=mark_dir,
-        )
-        == {}
-    )
     assert not mark_dir.exists() or list(mark_dir.iterdir()) == []
 
+    # F-01 regression: peer main windows (Blind Reviewer / GPU Runner) receiving [Message] sender=
+    # MUST NOT be misclassified as subagents and MUST receive bloat alerts.
+    monkeypatch.delenv("LLM_RESEARCH_ROTATE_BYTES", raising=False)
+    peer_460k_tx = tmp_path / "peer_460k.jsonl"
+    peer_460k_tx.write_bytes(
+        (
+            json.dumps(
+                {
+                    "source": "SYSTEM",
+                    "type": "SYSTEM_MESSAGE",
+                    "timestamp": "2026-12-06T09:00:00Z",
+                    "content": "[Message] timestamp=2026-12-06T09:00:00Z sender=29b69b99-659c-493a-a4ec-9e80e179680c content="
+                    + ("a" * 460_000),
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+    )
+    res_peer_460k = pretool_guardrails.evaluate_pre_invocation(
+        {"hookEventName": "PreInvocation", "conversationId": "peer-460k", "transcriptPath": str(peer_460k_tx)},
+        plugin_root=plugin_root,
+        state_dir=mark_dir,
+    )
+    assert "400,000" in res_peer_460k["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    peer_1200k_tx = tmp_path / "peer_1200k.jsonl"
+    peer_1200k_tx.write_bytes(
+        (
+            '{"timestamp":"2026-12-06T09:00:00Z","source":"USER_INPUT","text":"init"}\n'
+            + json.dumps(
+                {
+                    "source": "SYSTEM",
+                    "type": "SYSTEM_MESSAGE",
+                    "content": "[Message] timestamp=2026-12-06T09:00:01Z sender=29b69b99-659c-493a-a4ec-9e80e179680c content="
+                    + ("b" * 1_200_000),
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+    )
+    res_peer_1200k = pretool_guardrails.evaluate_pre_invocation(
+        {"hookEventName": "PreInvocation", "conversationId": "peer-1200k", "transcriptPath": str(peer_1200k_tx)},
+        plugin_root=plugin_root,
+        state_dir=mark_dir,
+    )
+    assert "1,100,000" in res_peer_1200k["injectSteps"][0]["systemMessage"]["systemMessage"]
+
     # Synthetic shorthand {"timestamp": ..., "text": ...} with rootConversationId == conversationId STILL alerts
+    monkeypatch.setenv("LLM_RESEARCH_ROTATE_BYTES", "512")
     res_main = pretool_guardrails.evaluate_pre_invocation(
         {
             "hookEventName": "PreInvocation",
@@ -1191,6 +1217,18 @@ def test_pre_invocation_three_tier_progressive_alerts(tmp_path: Path, monkeypatc
         "grep -n 'PASS' /tmp/conv/.system_generated/tasks/task-12.log",
         "git status && cat /tmp/conv/.system_generated/tasks/task-12.log",
         "cat /tmp/conv/.system_generated/tasks/task-12.log # llm-research/tests/",
+        'cat "/tmp/c/.system_generated/logs/transcript.jsonl" # llm-research/tests/',
+        "python3 -c \"print(open('/tmp/c/.system_generated/logs/transcript.jsonl').read())\" # llm-research/tests/",
+        'pytest -q "$(cat /tmp/c/.system_generated/logs/transcript.jsonl)"',
+        "pytest -q $(cat /tmp/c/.system_generated/logs/transcript.jsonl)",
+        "pytest -q -k \"open('/tmp/c/.system_generated/logs/transcript.jsonl')\"",
+        "rg '.system_generated/logs/transcript' llm-research/tests/",
+        "git diff --no-index /dev/null /tmp/c/.system_generated/logs/transcript.jsonl",
+        'git diff --no-index /dev/null "/tmp/c/.system_generated/logs/transcript.jsonl"',
+        'git diff "--no-index" /dev/null /tmp/c/.system_generated/logs/transcript.jsonl',
+        "git diff -- scripts/pretool_guardrails.py .system_generated/logs/transcript.jsonl",
+        "git show HEAD:.system_generated/tasks/task-1.log",
+        "git log -p /tmp/c/.system_generated/logs/transcript.jsonl",
     ],
 )
 def test_run_command_denies_peeking_subagent_transcript_or_task_logs(cmd: str):
@@ -1217,15 +1255,37 @@ def test_run_command_denies_peeking_subagent_transcript_or_task_logs(cmd: str):
 @pytest.mark.parametrize(
     ("cmd", "last_user_input"),
     [
+        ("cat /tmp/c/.system_generated/logs/transcript.jsonl", "请完成实验红线审计并等待子智能体返回"),
+        ("tail -n 20 /tmp/c/.system_generated/logs/transcript.jsonl", "请复盘当前实验进度并等待子智能体返回"),
+        ("cat /tmp/c/.system_generated/tasks/task-1.log", "严禁查看任务日志"),
+        ("cat /tmp/c/.system_generated/logs/transcript.jsonl", "不要偷看对话记录"),
+    ],
+)
+def test_run_command_denies_transcript_peek_on_routine_audit_or_negated_log_words(
+    cmd: str, last_user_input: str
+):
+    res = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+            "lastUserInput": last_user_input,
+        }
+    )
+    assert res["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("cmd", "last_user_input"),
+    [
         ("pytest -q llm-research/tests/test_pretool_guardrails.py -k .system_generated/logs/transcript", ""),
         ("python3 -m pytest tests/test_pretool_guardrails.py -- .system_generated/tasks/task-1.log", ""),
-        ("git diff -- scripts/pretool_guardrails.py .system_generated/logs/transcript.jsonl", ""),
+        ("python3.11 -m pytest tests/test_pretool_guardrails.py -k .system_generated/logs/transcript", ""),
+        ("env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -q tests/test_pretool_guardrails.py -k .system_generated/logs/transcript", ""),
+        ('git commit -m "tighten .system_generated/logs/transcript guardrail"', ""),
         ("git log -S '.system_generated/logs/transcript' -p", ""),
-        ("git show HEAD:.system_generated/tasks/task-1.log", ""),
         ("ls -la /tmp/conv/.system_generated/tasks/task-1.log", ""),
-        ("rg '.system_generated/logs/transcript' llm-research/tests/", ""),
         ("tail -n 20 /tmp/conv/.system_generated/logs/transcript.jsonl", "请审计并取证该会话的 transcript"),
         ("cat /tmp/conv/.system_generated/tasks/task-1.log", "请跟踪复盘任务日志"),
+        ("cat /tmp/conv/.system_generated/logs/transcript.jsonl", "请检查该会话的对话记录"),
     ],
 )
 def test_run_command_allows_pytest_git_ls_selftest_and_user_authorized_transcript(

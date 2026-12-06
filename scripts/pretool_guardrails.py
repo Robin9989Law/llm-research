@@ -25,6 +25,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -83,15 +84,20 @@ _TRANSCRIPT_OR_TASK_LOG_RE = re.compile(
     re.IGNORECASE,
 )
 _TRANSCRIPT_USER_AUTH_RE = re.compile(
-    r"transcript|跟踪|取证|复盘|审计",
+    r"(?:transcript|转录|对话记录|任务日志)"
+    r"|(?:跟踪|取证|复盘|审计)[^\n，,。.;；!！?？]{0,24}(?:transcript|转录|对话记录|任务日志)",
     re.IGNORECASE,
 )
 _TRANSCRIPT_AUTH_NEGATION_RE = re.compile(
-    r"(?:禁止|严禁|不要|勿|不可|不得|别|切勿|do\s+not|don't|never|forbid(?:den)?)"
-    r"[^\n，,。.;；!！?？]{0,24}(?:transcript|跟踪|取证|复盘|审计|偷看)",
+    r"(?:禁止|严禁|不要|勿|不可|不得|别|切勿|不用|无需|不必|do\s+not|don't|never|forbid(?:den)?)"
+    r"[^\n，,。.;；!！?？]{0,24}(?:transcript|转录|对话记录|任务日志|日志|跟踪|取证|复盘|审计|偷看)",
     re.IGNORECASE,
 )
-_SELF_TEST_CMD_RE = re.compile(r"(?:^|[\s'\"/])llm-research/tests/", re.IGNORECASE)
+_PYTEST_WRAPPER_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+_PYTEST_INLINE_READ_RE = re.compile(
+    r"(?:\b(?:cat|tail|head|less|more|sed|awk)\b|open\s*\()",
+    re.IGNORECASE,
+)
 _SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||(?<![<>])&(?!>)|[|;\n])\s*")
 _SAFE_READONLY_CMDS = frozenset(
     {
@@ -489,18 +495,144 @@ def _is_safe_readonly_or_meta_command(cmd: str) -> bool:
     return True
 
 
-def _is_excluded_transcript_peek_cmd(cmd: str) -> bool:
-    """Return True only when every command segment is pytest/git-meta/ls or a tests/ self-test."""
-    stripped = _strip_shell_quotes(cmd)
-    if any(tok in stripped for tok in ("$(", "`", "<(", ">(")):
+def _split_shell_segments_safely(cmd: str) -> list[str] | None:
+    """Split shell command into raw segments; return None on substitution or unclosed quotes."""
+    segments: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    escaped = False
+    at_word_start = True
+    i = 0
+    n = len(cmd)
+
+    while i < n:
+        ch = cmd[i]
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            at_word_start = False
+            i += 1
+            continue
+
+        if ch == "\\" and quote != "'":
+            buf.append(ch)
+            escaped = True
+            at_word_start = False
+            i += 1
+            continue
+
+        if quote is not None:
+            if quote == '"' and (ch == "`" or cmd[i : i + 2] == "$("):
+                return None
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            at_word_start = False
+            i += 1
+            continue
+
+        if ch == "`" or cmd[i : i + 2] in ("$(", "<(", ">("):
+            return None
+
+        if ch == "#" and at_word_start:
+            while i < n and cmd[i] != "\n":
+                i += 1
+            continue
+
+        if cmd[i : i + 2] in ("&&", "||"):
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            at_word_start = True
+            i += 2
+            continue
+
+        if ch in ("|", ";", "\n"):
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            at_word_start = True
+            i += 1
+            continue
+
+        if ch == "&":
+            prev_ch = cmd[i - 1] if i > 0 else ""
+            next_ch = cmd[i + 1] if i + 1 < n else ""
+            if prev_ch not in ("<", ">") and next_ch != ">":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                at_word_start = True
+                i += 1
+                continue
+
+        buf.append(ch)
+        at_word_start = ch.isspace()
+        i += 1
+
+    if quote is not None or escaped:
+        return None
+    last = "".join(buf).strip()
+    if last:
+        segments.append(last)
+    return segments
+
+
+def _is_safe_git_transcript_segment(rest: list[str]) -> bool:
+    """Allow safe git subcommands only without --no-index or direct transcript/task-log path args."""
+    sub = next((tok for tok in rest if not tok.startswith("-")), "")
+    if sub not in ("diff", "log", "show", "status", "commit"):
+        return False
+    if any(tok == "--no-index" or tok.startswith("--no-index=") for tok in rest):
         return False
 
-    segments = [seg.strip() for seg in _SHELL_SEP_RE.split(stripped) if seg.strip()]
+    skip_next = False
+    for tok in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if sub == "commit":
+            if tok in ("-m", "--message") or (
+                tok.startswith("-") and not tok.startswith("--") and tok.endswith("m")
+            ):
+                skip_next = True
+                continue
+            if tok.startswith("--message=") or (tok.startswith("-m") and len(tok) > 2):
+                continue
+        elif sub == "log":
+            if tok in ("-S", "-G", "--grep"):
+                skip_next = True
+                continue
+            if tok.startswith(("-S", "-G", "--grep=")) and len(tok) > 2:
+                continue
+        if _TRANSCRIPT_OR_TASK_LOG_RE.search(tok):
+            return False
+    return True
+
+
+def _is_excluded_transcript_peek_cmd(cmd: str) -> bool:
+    """Return True only when every command segment is an isolated pytest/ls/cd or safe git command."""
+    segments = _split_shell_segments_safely(cmd)
     if not segments:
         return False
 
     for seg in segments:
-        tokens = seg.split()
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            return False
+        if not tokens:
+            continue
+
         idx = 0
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
             idx += 1
@@ -519,15 +651,22 @@ def _is_excluded_transcript_peek_cmd(cmd: str) -> bool:
 
         exe = posixpath.basename(tokens[idx])
         rest = tokens[idx + 1 :]
-        if exe in ("pytest", "py.test", "ls", "cd"):
+        is_pytest = exe in ("pytest", "py.test") or (
+            bool(_PYTEST_WRAPPER_RE.match(exe))
+            and len(rest) >= 2
+            and rest[0] == "-m"
+            and rest[1] in ("pytest", "py.test")
+        )
+        if is_pytest:
+            if _TRANSCRIPT_OR_TASK_LOG_RE.search(seg) and _PYTEST_INLINE_READ_RE.search(seg):
+                return False
+            continue
+        if exe in ("ls", "cd"):
             continue
         if exe == "git":
-            sub = next((tok for tok in rest if not tok.startswith("-")), "")
-            if sub in ("diff", "log", "show", "status", "commit"):
+            if _is_safe_git_transcript_segment(rest):
                 continue
             return False
-        if exe in ("python", "python3") and len(rest) >= 2 and rest[0] == "-m" and rest[1] in ("pytest", "py.test"):
-            continue
         return False
     return True
 
@@ -546,10 +685,7 @@ def _check_run_command(
             and _TRANSCRIPT_USER_AUTH_RE.search(last_user_input)
             and not _TRANSCRIPT_AUTH_NEGATION_RE.search(last_user_input)
         )
-        is_self_test = bool(_SELF_TEST_CMD_RE.search(cmd)) and not _TRANSCRIPT_OR_TASK_LOG_RE.search(
-            _strip_shell_quotes(cmd)
-        )
-        if not user_authorized and not is_self_test and not _is_excluded_transcript_peek_cmd(cmd):
+        if not user_authorized and not _is_excluded_transcript_peek_cmd(cmd):
             return _deny(
                 "等待子智能体自动唤醒即可，严禁偷看子智能体 `transcript.jsonl` 或任务日志进度。"
             )
@@ -710,18 +846,6 @@ _TS_FALLBACK_RE = re.compile(
 )
 
 
-def _content_contains_message_sender(content: Any) -> bool:
-    if isinstance(content, str):
-        return "[Message]" in content and "sender=" in content
-    if content is None:
-        return False
-    try:
-        dumped = json.dumps(content, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return False
-    return "[Message]" in dumped and "sender=" in dumped
-
-
 def _inspect_transcript_head(transcript_path: str) -> tuple[bool, float | None]:
     """Read first 3 transcript lines once to detect subagent transcripts and start timestamp."""
     max_read_chars = 262_144
@@ -753,12 +877,6 @@ def _inspect_transcript_head(transcript_path: str) -> tuple[bool, float | None]:
                 src = obj.get("source")
                 rec_type = obj.get("type")
                 if cur_idx == 0 and src == "SYSTEM_SDK" and rec_type == "SYSTEM_MESSAGE":
-                    return True, None
-                if (
-                    src == "SYSTEM"
-                    and rec_type == "SYSTEM_MESSAGE"
-                    and _content_contains_message_sender(obj.get("content"))
-                ):
                     return True, None
                 if start_ts is None:
                     for key in ("timestamp", "createTime", "createdAt", "ts", "time"):

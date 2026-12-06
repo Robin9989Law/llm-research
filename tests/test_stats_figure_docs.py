@@ -356,3 +356,23 @@ def test_redline_audit_sequential_single_best_and_f03_anti_gaming():
         "单最优互异方向",
     ):
         assert token in sec_5_text, f"Missing '{token}' in redlines_and_cli_guide.md §5"
+
+
+def test_redline_audit_and_colab_cache_two_pronged_and_f01_boundary():
+    redline_skill = REDLINE_SKILL.read_text(encoding="utf-8")
+    redlines_cli = REDLINES_CLI_DOC.read_text(encoding="utf-8")
+    gpu_cache = GPU_CACHE_DOC.read_text(encoding="utf-8")
+
+    for token in ("每方向完结（无论成败）", "兵分两路", "双路规划栏（深挖科学问题 vs 新试错方向）"):
+        assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
+
+    sec_5 = re.search(r"## 5\. 阴性结果四维反事实分诊检查表.*$", redlines_cli, flags=re.DOTALL)
+    assert sec_5 is not None
+    sec_5_text = sec_5.group(0)
+    for token in ("完一方向无论成败必兵分两路", "双路规划栏", "深挖科学问题路", "开辟新试错路"):
+        assert token in sec_5_text, f"Missing '{token}' in redlines_and_cli_guide.md §5"
+
+    assert "多方案并行快测" not in gpu_cache
+    assert "拒绝无意义串行排队" not in gpu_cache
+    assert "严禁跨方向同卡并发" in gpu_cache
+    assert "已锁定单一当前路线内部" in gpu_cache

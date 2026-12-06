@@ -800,3 +800,53 @@ def test_sequential_single_best_route_and_posterior_replanning_across_ops():
         assert "同维调学习率/换种子仅计 1 个方向" in sec, sec_name
         assert "1 条路线" in sec, sec_name
         assert "后验动态重规划" in sec, sec_name
+
+
+def test_colab_f01_serial_vs_same_route_concurrency_and_two_pronged_ops():
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # F-01: forbid cross-route concurrent prototyping phrases in colab SKILL.md and gpu_idle_and_shared_cache.md
+    for stale in ("多方案并行快测", "拒绝无意义串行排队", "闲置卡共享缓存并行快测"):
+        assert stale not in colab_text, f"Stale F-01 conflict phrase '{stale}' in {COLAB_SKILL_PATH}"
+        assert stale not in gpu_cache_text, f"Stale F-01 conflict phrase '{stale}' in {GPU_CACHE_PATH}"
+
+    sec_2_cache = _extract_section(gpu_cache_text, "2.")
+    for token in (
+        "串行单最优选",
+        "前后串行轮次",
+        "严禁跨方向同卡并发",
+        "已锁定单一当前路线内部",
+        "配对基线对照",
+        "0.88 * VRAM",
+        "GO` 确认臂",
+        "严禁借 CPU 空档偷跑跨方向候选路线",
+    ):
+        assert token in sec_2_cache, f"Missing F-01 boundary '{token}' in gpu_idle_and_shared_cache.md §2"
+
+    for token in (
+        "同路线 CPU/GPU 异步叠跑与共享缓存串行快测",
+        "跨方向未验证候选路线必须串行推进",
+        "共享缓存只用于前后串行轮次",
+        "已锁定单一当前路线内部",
+        "每方向完结（无论成败）后验复盘必兵分两路",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+    # Two-pronged post-route planning in multi-session SKILL.md and handoff_templates (e)/(f)
+    sec_tree = re.search(
+        r"### 主动前置分流决策树.*?(?=## 3\.|\Z)",
+        skill_text,
+        flags=re.DOTALL,
+    )
+    assert sec_tree is not None
+    for token in ("无论成败", "兵分两路", "深挖凝练最深刻有创新价值的科学问题", "开辟新互异试错方向"):
+        assert token in sec_tree.group(0), f"Missing '{token}' in Pre-Registered Decision Tree"
+
+    sec_e = _extract_section(handoff_text, "(e)")
+    sec_f = _extract_section(handoff_text, "(f)")
+    for sec_name, sec in (("(e)", sec_e), ("(f)", sec_f)):
+        assert "无论成败" in sec and "兵分两路" in sec, sec_name
+        assert "深挖科学问题" in sec and "新试错" in sec, sec_name

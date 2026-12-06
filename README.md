@@ -8,8 +8,8 @@
     <img src="https://img.shields.io/badge/runtime-Python_3_stdlib-16a34a?style=flat-square" alt="Python stdlib only" />
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
-    <img src="https://img.shields.io/badge/rules-7.2_KB_slim-0d9488?style=flat-square" alt="7.2 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-163_passed-15803d?style=flat-square" alt="163 passed" />
+    <img src="https://img.shields.io/badge/rules-7.5_KB_slim-0d9488?style=flat-square" alt="7.5 KB slim rules" />
+    <img src="https://img.shields.io/badge/tests-166_passed-15803d?style=flat-square" alt="166 passed" />
   </p>
 
   <p>
@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> **轻量高信噪设计（`v0.13.7`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `7,406 B`（`~7.2 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
+> **轻量高信噪设计（`v0.13.7`）**：拒绝重度状态机和日常打卡官僚门槛——常驻总规 [rules/AGENTS.md](rules/AGENTS.md) 仅 `7,678 B`（`~7.5 KB`），**平时大胆自由探索，只在「上卡前」「出结论前」「写稿返修前」三个真会翻车的关口由纯标准库脚本踩刹车**。标准科研仓目录参考见 [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md)（纯参考建议，非强制门禁）。
 
 ---
 
@@ -98,7 +98,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`01` 立题** | [**立题查新与精读审计**](skills/research-novelty-and-framing-audit/SKILL.md) | 先查后断、近邻文献原文六问边界、卡点跨路线文献灵感检索与受控验真、领域回代零数值初筛、三类伪创新反证与精读卡核验 | [查新与边界模板](skills/research-novelty-and-framing-audit/references/audit_templates.md) · [提案与防空话手册](skills/research-novelty-and-framing-audit/references/proposal_and_antislop.md) · [Notion 知识库蓝图](skills/research-novelty-and-framing-audit/references/notion_workspace_blueprint.md) |
 | **`02` 红线与绘图** | [**实验红线、统计与图表审计**](skills/experiment-redline-audit/SKILL.md) | 零泄露隔离、公平基线、四问盲区立界与 4 项即时诊断灯、内置探针审计、0 算力双极点/零假设压测、统计功效、**科研绘图规范**与五维泛化披露 | [开发前左移自检表](skills/experiment-redline-audit/references/builder_preflight_checklist.md) · [红线细则与 CLI 参数](skills/experiment-redline-audit/references/redlines_and_cli_guide.md) · [统计汇报与科研绘图指南](skills/experiment-redline-audit/references/figure_and_reporting_stats.md) · [对抗反例单测模板](skills/experiment-redline-audit/examples/test_redlines_template.py) |
-| **`03` 算力** | [**Colab 显卡运维与指纹预计算**](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、全链路诊断探针、“完一报一”逐格门控与停表转切、G4/A100/H100 分流、CPU/GPU 异步叠跑、共享缓存快测、`*/25` 保活 | [防空转缓存与 7 项交接细则](skills/colab-gpu-experiment-ops/references/gpu_idle_and_shared_cache.md)（含单格即刻全量回拉与 21.5–22h 防回收撤离规程） |
+| **`03` 算力** | [**Colab 显卡运维与指纹预计算**](skills/colab-gpu-experiment-ops/SKILL.md) | 多账号 CLI/MCP 隔离、全链路诊断探针、“完一报一”逐格门控与停表转切、G4/A100/H100 分流、同路线 CPU/GPU 异步叠跑与共享缓存串行快测、`*/25` 保活 | [防空转缓存与 7 项交接细则](skills/colab-gpu-experiment-ops/references/gpu_idle_and_shared_cache.md)（含单格即刻全量回拉与 21.5–22h 防回收撤离规程） |
 | **`04` 协作** | [**三会话闭环科研编排**](skills/multi-session-research-ops/SKILL.md) | 三会话闭环、前置分流决策树（结局 A/B/C）与禁无门控连跑、`GO_*`/`HOLD`/`STOP & FIX`、两轮熔断《分歧对照单》与省 Token 四档分级流 | [会话生命周期与换窗熔断细则](skills/multi-session-research-ops/references/session_lifecycle_ops.md) · [跨会话交接短模板](skills/multi-session-research-ops/references/handoff_templates.md) · [推荐工作区排布模板](skills/multi-session-research-ops/references/recommended_workspace_layout.md) |
 | **`05` 写作与成图** | [**正式论文写作与排版润色**](skills/paper-writing-and-polishing/SKILL.md) | 防弱结果粉饰、缺失证据双占位符、中译英六要素重排、结果章节瘦身与**图表文字一致性收口** | [章节写法与去 AI 味手册](skills/paper-writing-and-polishing/references/section_and_tone.md) · [投稿声明与排版清单](skills/paper-writing-and-polishing/references/submission_and_layout.md) |
 | **`06` 返修** | [**投稿前模拟审稿与互盲返修**](skills/mock-review-and-rebuttal/SKILL.md) | 投稿前 3 路隔离模拟审稿与互盲逐条 `.tex` 返修打包（含防编造验证标签） | [模拟审稿与返修手册](skills/mock-review-and-rebuttal/references/review_and_rebuttal_playbook.md) · [回复信与标红版模板](skills/mock-review-and-rebuttal/templates) |
@@ -120,9 +120,9 @@ flowchart LR
 <details>
 <summary>📌 展开查看：规则文件分工与本地全量自测命令</summary>
 
-- **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`2,198 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌再开口与核对事实原件、先跑实测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据＋七成白话、防以偏概全与强阴性 `>= 5–6` 互异方向硬门槛（串行单最优选＋后验重规划）”。
-- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.7` 精简版 `7,406 B` / `~7.2 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `24.7%` 上下文占用，完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔与串行单最优选后验重规划）、`reviews/` 只读隔离与省 Token 防空转硬规。
-- **全仓单测（13 个测试模块，163 项用例）**：
+- **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`2,120 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌核原件、先测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据七成白话、防以偏概全与强阴性 `>= 5–6` 互异方向闸（串行单最优选＋后验重规划＋完一方向无论成败必兵分两路）”。
+- **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.7` 精简版 `7,678 B` / `~7.5 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `21.9%` 上下文占用，完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔、串行单最优选后验重规划与完一方向无论成败兵分两路）、`reviews/` 只读隔离与省 Token 防空转硬规。
+- **全仓单测（13 个测试模块，166 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```

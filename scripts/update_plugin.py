@@ -920,6 +920,13 @@ def validate_staging_dir(staging: Path) -> None:
     hooks = read_json_file(staging / "hooks.json")
     if "llm-research-global-rules" not in hooks:
         raise RuntimeError("Staging validation failed: invalid hooks.json structure")
+    guardrails = hooks.get("llm-research-redline-guardrails")
+    if (
+        not isinstance(guardrails, dict)
+        or not isinstance(guardrails.get("PreToolUse"), list)
+        or not guardrails["PreToolUse"]
+    ):
+        raise RuntimeError("Staging validation failed: invalid hooks.json guardrails structure")
 
     agy_bin = shutil.which("agy")
     if agy_bin:

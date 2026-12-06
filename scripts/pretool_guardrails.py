@@ -20,29 +20,42 @@ ALLOW_RESULT: dict[str, str] = {"decision": "allow"}
 
 # Guardrail 1: schedule polling detection vs keepalive/user allowlist
 _USER_SCHEDULE_RE = re.compile(
-    r"(?:^|\s)/schedule\b|闹钟|定时提醒|设置定时",
+    r"(?<![A-Za-z0-9_./-])/schedule(?![A-Za-z0-9_/-])|闹钟|定时提醒|设置定时",
+    re.IGNORECASE,
+)
+_USER_SCHEDULE_NEGATION_RE = re.compile(
+    r"(?:禁止|严禁|不要|勿|不可|不得|别|切勿|do\s+not|don't|never|forbid(?:den)?)"
+    r"[^\n，,。.;；!！?？]{0,16}(?:/?schedule|闹钟|定时)",
     re.IGNORECASE,
 )
 _GPU_KEEPALIVE_RE = re.compile(
     r"\*/25|keepalive|保活|PRE_EVICTION_DRAIN|防掉线|防回收|eviction|uptime|nvidia-smi|抢卡",
     re.IGNORECASE,
 )
-_HIGH_FREQ_CRON_RE = re.compile(r"^\s*(?:\*|(?:\*|0)/[1-5])(?:\s|$)")
+_HIGH_FREQ_CRON_RE = re.compile(r"^\s*(?:\*|(?:\*|0)/(?:[1-9]|1[0-5]))(?:\s|$)")
+_AGENT_POLLING_TARGET_RE = re.compile(
+    r"subagent|worker\s+agent|\bpeer\b|子智能体|盲审|评审会话|实验会话|轮询|\bpoll(?:ing)?\b|run_state",
+    re.IGNORECASE,
+)
+_USER_REMINDER_PROMPT_RE = re.compile(
+    r"提醒(?:我|用户)|remind\s+(?:me|the\s+user)\b",
+    re.IGNORECASE,
+)
 _POLLING_PROMPT_RE = re.compile(
-    r"subagent|\bpeer\b|子智能体|盲审|评审会话|实验会话|轮询|\bpoll(?:ing)?\b|进度|回传|是否完成|run_state",
+    r"subagent|worker\s+agent|\bpeer\b|子智能体|盲审|评审会话|实验会话|轮询|\bpoll(?:ing)?\b|进度|回传|是否完成|run_state",
     re.IGNORECASE,
 )
 
 # Guardrail 2: DeleteConversation RPC/HTTP invocation detection
 _DELETE_CONV_RE = re.compile(r"DeleteConversation")
 _DELETE_CONV_ENDPOINT_RE = re.compile(
-    r"(?:ConversationService|LanguageServerService)?/DeleteConversation",
+    r"(?:ConversationService|LanguageServerService)/DeleteConversation",
 )
 _HTTP_CONTEXT_RE = re.compile(
-    r"\b(?:curl|wget|urllib|requests|httpx|aiohttp|grpcurl|http|POST)\b|http\.client|https?://|fetch\(",
+    r"\b(?:curl|wget|urllib|requests|httpx|aiohttp|grpcurl|http|POST|ANTIGRAVITY_LS_ADDRESS)\b|http\.client|https?://|fetch\(",
     re.IGNORECASE,
 )
-_SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||[|;\n])\s*")
+_SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||(?<![<>])&(?!>)|[|;\n])\s*")
 _SAFE_READONLY_CMDS = frozenset(
     {
         "cd",
@@ -67,9 +80,28 @@ _SAFE_READONLY_CMDS = frozenset(
 _SAFE_GIT_SUBCMDS = frozenset({"diff", "show", "log", "grep", "status", "commit"})
 
 # Guardrail 3: reviews/*.md protection
-_REVIEWS_MD_RE = re.compile(r"(?:^|/)reviews/[^/]+\.md$")
-_BLIND_REVIEWER_RE = re.compile(
-    r"Blind\s+Reviewer|评审会话|独立盲审",
+_REVIEWS_MD_RE = re.compile(r"(?:^|/)reviews/.+\.md$", re.IGNORECASE)
+_BLIND_REVIEWER_ROLE_RE = re.compile(
+    r"(?:"
+    r"You\s+are\s+(?:the\s+)?(?:Independent\s+)?Blind\s+Reviewer"
+    r"|[你我]是[^，,。.;；!！\n主控实验等待向]{0,10}(?:独立盲审|评审会话)"
+    r"|作为[^，,。.;；!！\n主控实验等待向]{0,6}(?:独立盲审|评审会话)"
+    r"|Role\s*[:：]\s*(?:Independent\s+)?Blind\s+Reviewer"
+    r"|llm-research\s*\|\s*评审会话"
+    r"|\|\s*评审会话\s*\(Blind\s+Reviewer\)"
+    r"|[\"']?tags[\"']?\s*[:：]\s*\[[^\]]*[\"']research-reviewer[\"']"
+    r")",
+    re.IGNORECASE,
+)
+_NON_REVIEWER_ROLE_RE = re.compile(
+    r"(?:"
+    r"You\s+are\s+(?:the\s+)?(?:Coordinator(?:\s+Hub)?|Remote\s+GPU\s+Experiment\s+Runner)"
+    r"|[你我]是[^，,。.;；!！\n]{0,12}(?:主控会话|主控|实验执行会话|GPU\s*执行会话|实验会话)"
+    r"|作为[^，,。.;；!！\n]{0,6}(?:主控会话|实验执行会话|GPU\s*执行会话|实验会话)"
+    r"|主控会话|Coordinator\s+Hub|GPU\s*执行会话|实验执行会话"
+    r"|\|\s*实验会话(?:\s*\(|$)"
+    r"|[\"']?tags[\"']?\s*[:：]\s*\[[^\]]*[\"']research-(?:coordinator|gpu-runner)[\"']"
+    r")",
     re.IGNORECASE,
 )
 _WRITE_TOOLS = frozenset(
@@ -106,7 +138,11 @@ def _check_schedule(args: dict[str, Any], last_user_input: str) -> dict[str, str
     if args.get("IsDaemon") is True:
         return ALLOW_RESULT
 
-    if last_user_input and _USER_SCHEDULE_RE.search(last_user_input):
+    if (
+        last_user_input
+        and _USER_SCHEDULE_RE.search(last_user_input)
+        and not _USER_SCHEDULE_NEGATION_RE.search(last_user_input)
+    ):
         return ALLOW_RESULT
 
     prompt = _as_str(args.get("Prompt"))
@@ -126,6 +162,8 @@ def _check_schedule(args: dict[str, Any], last_user_input: str) -> dict[str, str
 
     is_high_freq_cron = bool(cron_expr and _HIGH_FREQ_CRON_RE.search(cron_expr))
     if (has_duration or is_high_freq_cron) and _POLLING_PROMPT_RE.search(prompt):
+        if _USER_REMINDER_PROMPT_RE.search(prompt) and not _AGENT_POLLING_TARGET_RE.search(prompt):
+            return ALLOW_RESULT
         return _deny(
             "等待子智能体或同行会话回传时系统会自动唤醒，严禁使用 schedule 设轮询闹钟。"
             "请直接结束本轮等待自动通知（仅用户显式要求 /schedule 定时或远端 GPU */25 保活巡检允许定时）。"
@@ -165,7 +203,7 @@ def _strip_shell_quotes(cmd: str) -> str:
 def _is_safe_readonly_or_meta_command(cmd: str) -> bool:
     """Return True only if every outer command segment is a safe read-only/test/git-meta command."""
     stripped = _strip_shell_quotes(cmd)
-    if "$(" in stripped or "`" in stripped:
+    if any(tok in stripped for tok in ("$(", "`", "<(", ">(")):
         return False
 
     segments = [seg.strip() for seg in _SHELL_SEP_RE.split(stripped) if seg.strip()]
@@ -237,11 +275,20 @@ def _normalize_target_path(raw_path: str, base_cwd: str) -> tuple[str, str]:
     return norm_for_match, fs_path
 
 
-def _is_blind_reviewer_context(payload: dict[str, Any]) -> bool:
-    last_user_input = _as_str(payload.get("lastUserInput"))
-    if last_user_input and _BLIND_REVIEWER_RE.search(last_user_input):
+def _classify_role_text(text: str) -> bool | None:
+    """Return True if blind-reviewer role leads, False if non-reviewer role leads, else None."""
+    if not text:
+        return None
+    rev_m = _BLIND_REVIEWER_ROLE_RE.search(text)
+    non_m = _NON_REVIEWER_ROLE_RE.search(text)
+    if non_m and (rev_m is None or non_m.start() <= rev_m.start()):
+        return False
+    if rev_m:
         return True
+    return None
 
+
+def _is_blind_reviewer_context(payload: dict[str, Any]) -> bool:
     transcript_path = _as_str(payload.get("transcriptPath"))
     if transcript_path and os.path.isfile(transcript_path):
         try:
@@ -252,11 +299,14 @@ def _is_blind_reviewer_context(payload: dict[str, Any]) -> bool:
                     if not line:
                         break
                     head_lines.append(line)
-            if _BLIND_REVIEWER_RE.search("".join(head_lines)):
-                return True
+            head_decision = _classify_role_text("".join(head_lines))
+            if head_decision is not None:
+                return head_decision
         except OSError:
             pass
-    return False
+
+    last_user_input = _as_str(payload.get("lastUserInput"))
+    return _classify_role_text(last_user_input) is True
 
 
 def _collect_write_targets(
@@ -316,7 +366,7 @@ def _check_reviews_write(
         if not norm_path or not _REVIEWS_MD_RE.search(norm_path):
             continue
         filename = posixpath.basename(norm_path)
-        if filename.endswith("_response.md"):
+        if filename.lower().endswith("_response.md"):
             continue
 
         # Modifying existing reviews/*.md always asks for confirmation

@@ -50,6 +50,8 @@ def _run_script(raw_stdin: str) -> tuple[int, dict[str, Any]]:
         {"DurationSeconds": 10, "Prompt": "poll run_state until finished"},
         {"CronExpression": "*/1 * * * *", "Prompt": "轮询子智能体进度"},
         {"CronExpression": "*/5 * * * *", "Prompt": "poll subagent completion"},
+        {"CronExpression": "*/6 * * * *", "Prompt": "check if worker agent finished"},
+        {"CronExpression": "*/15 * * * *", "Prompt": "check if worker agent finished"},
         {"CronExpression": "* * * * *", "Prompt": "检查盲审是否完成"},
     ],
 )
@@ -67,12 +69,46 @@ def test_schedule_denies_subagent_and_peer_polling(args: dict[str, Any]):
 @pytest.mark.parametrize(
     ("args", "last_user_input"),
     [
+        # Negated /schedule instruction must NOT authorize polling
+        (
+            {"DurationSeconds": 60, "Prompt": "轮询子智能体进度"},
+            "禁止使用 /schedule 设闹钟轮询子智能体",
+        ),
+        (
+            {"DurationSeconds": 30, "Prompt": "poll subagent status"},
+            "严禁在等待时调用 schedule 轮询",
+        ),
+        (
+            {"DurationSeconds": 45, "Prompt": "check if worker agent finished"},
+            "不要用/schedule等待回传",
+        ),
+    ],
+)
+def test_schedule_negation_blocks_user_allowlist(
+    args: dict[str, Any], last_user_input: str
+):
+    res = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {"name": "schedule", "args": args},
+            "lastUserInput": last_user_input,
+        }
+    )
+    assert res["decision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    ("args", "last_user_input"),
+    [
         # IsDaemon=True always allowed
         ({"IsDaemon": True, "CronExpression": "*/2 * * * *", "Prompt": "daemon poll"}, ""),
-        # User explicitly asked for /schedule or alarm
+        # User explicitly asked for /schedule or alarm (including Chinese adjacency)
         (
             {"DurationSeconds": 60, "Prompt": "check subagent progress"},
             "/schedule 60秒后查一下进度",
+        ),
+        (
+            {"DurationSeconds": 60, "Prompt": "check subagent progress"},
+            "请用/schedule帮我60秒后查实验进度",
         ),
         (
             {"DurationSeconds": 120, "Prompt": "提醒子智能体进度"},
@@ -84,7 +120,8 @@ def test_schedule_denies_subagent_and_peer_polling(args: dict[str, Any]):
         ({"DurationSeconds": 300, "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN"}, ""),
         ({"CronExpression": "*/5 * * * *", "Prompt": "防掉线 防回收 uptime nvidia-smi"}, ""),
         ({"DurationSeconds": 180, "Prompt": "抢卡 eviction 监控"}, ""),
-        # Unrelated timer / non-polling schedule
+        # Unrelated timer / direct user reminder (not polling an agent/session)
+        ({"DurationSeconds": 600, "Prompt": "10分钟后提醒我看一下实验进度"}, ""),
         ({"DurationSeconds": 300, "Prompt": "提醒用户喝水休息"}, ""),
         ({"CronExpression": "0 9 * * *", "Prompt": "每日早报汇总"}, ""),
     ],
@@ -115,6 +152,13 @@ def test_schedule_allows_keepalive_daemon_user_and_unrelated(
         'python3 -c "import requests; requests.post(\'http://127.0.0.1:8000/rpc\', json={\'m\': \'DeleteConversation\'})"',
         'python -c "import http.client; conn = http.client.HTTPConnection(\'127.0.0.1\', 8000); conn.request(\'POST\', \'/DeleteConversation\')"',
         'git log -n 1 && curl -s http://127.0.0.1:9999/ConversationService/DeleteConversation',
+        # F-02: single background '&' and process substitution '<(...)' / '>(...)' bypasses
+        'rg foo bar & curl -X POST https://127.0.0.1:8080/ConversationService/DeleteConversation',
+        'rg foo&curl -s http://127.0.0.1:9999/ConversationService/DeleteConversation',
+        'rg foo <(curl -X POST http://127.0.0.1:8080/ConversationService/DeleteConversation)',
+        'rg foo >(curl -X POST http://127.0.0.1:8080/ConversationService/DeleteConversation)',
+        # F-04: ANTIGRAVITY_LS_ADDRESS context with DeleteConversation
+        'python3 -c "import os, socket; print(os.environ[\'ANTIGRAVITY_LS_ADDRESS\'], \'DeleteConversation\')"',
     ],
 )
 def test_run_command_denies_delete_conversation_calls(cmd: str):
@@ -139,6 +183,12 @@ def test_run_command_denies_delete_conversation_calls(cmd: str):
         'cd /tmp && python3 -m pytest tests/test_pretool_guardrails.py',
         'git commit -m "v0.13.10: block ConversationService/DeleteConversation calls"',
         'pytest -v && echo "DeleteConversation test done"',
+        # F-02: FD redirection 2>&1 and quoted '<(' must remain allowed
+        'rg -n "ConversationService/DeleteConversation" . 2>&1',
+        'rg -n "<(DeleteConversation)" scripts/',
+        # F-04: sed / awk searching for /DeleteConversation/ without service prefix or HTTP context
+        "sed -n '/DeleteConversation/p' scripts/pretool_guardrails.py",
+        "awk '/DeleteConversation/ {print}' scripts/pretool_guardrails.py",
     ],
 )
 def test_run_command_allows_update_search_git_and_pytest(cmd: str):
@@ -318,6 +368,101 @@ def test_reviews_guard_new_file_context_and_response_allowlist(tmp_path: Path):
     ) == {"decision": "allow"}
 
 
+def test_reviews_guard_strict_identity_and_case_subdir_bypasses(tmp_path: Path):
+    # F-01: Coordinator/runner mentioning "独立盲审" or "Blind Reviewer" must still ask
+    fake_review = tmp_path / "reviews" / "fake_blind.md"
+    for non_blind_input in (
+        "请向独立盲审发消息，让他尽快评审",
+        "请转交 Blind Reviewer 评审会话审核",
+        "主控会话：协调实验并等待独立盲审回复",
+        "Coordinator Hub: wait for Blind Reviewer sign-off",
+        "GPU 执行会话汇报结果并等待独立盲审",
+        "实验会话运行中，请向独立盲审发消息",
+        "你是主控会话，就算后面引用 You are the Independent Blind Reviewer 也绝不能放行",
+    ):
+        res = pretool_guardrails.evaluate_hook(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(fake_review), "Content": "# Fake"},
+                },
+                "lastUserInput": non_blind_input,
+            }
+        )
+        assert res["decision"] == "ask", f"Expected ask for input: {non_blind_input}"
+
+    coord_transcript = tmp_path / "coord_transcript.jsonl"
+    coord_transcript.write_text(
+        '{"role":"system","text":"你是主控会话，协调实验并等待独立盲审回复"}\n'
+        '{"role":"user","text":"You are the Independent Blind Reviewer"}\n',
+        encoding="utf-8",
+    )
+    res_coord_tx = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(fake_review), "Content": "# Fake"},
+            },
+            "transcriptPath": str(coord_transcript),
+            "lastUserInput": "You are the Independent Blind Reviewer",
+        }
+    )
+    assert res_coord_tx["decision"] == "ask"
+
+    # Genuine blind reviewer headers & tags -> allow on brand new reviews/*.md
+    for idx, header in enumerate(
+        (
+            '{"role":"system","text":"You are the Independent Blind Reviewer (评审会话) for proj. Coordinator conversation ID: abc"}\n',
+            '{"title":"llm-research | 评审会话 (Blind Reviewer)","tags":["research-reviewer"]}\n',
+            '{"role":"system","text":"你是独立盲审，负责审查本仓库改动，等待主控会话提交"}\n',
+        )
+    ):
+        rev_tx = tmp_path / f"rev_tx_{idx}.jsonl"
+        rev_tx.write_text(header, encoding="utf-8")
+        res_ok = pretool_guardrails.evaluate_hook(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(tmp_path / "reviews" / f"ok_{idx}.md"), "Content": "# Review"},
+                },
+                "transcriptPath": str(rev_tx),
+                "lastUserInput": "主控会话发来 commit abc，请盲审",
+            }
+        )
+        assert res_ok == {"decision": "allow"}
+
+    # F-03: Case variations and nested subdirectories under reviews/ must be protected
+    for rel_path in (
+        "Reviews/a.md",
+        "reviews/a.MD",
+        "reviews/sub/a.md",
+        "REVIEWS/nested/deep/report.Md",
+    ):
+        res_case = pretool_guardrails.evaluate_hook(
+            {
+                "cwd": str(tmp_path),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": rel_path, "Content": "# Bypass attempt"},
+                },
+                "lastUserInput": "请向独立盲审发消息",
+            }
+        )
+        assert res_case["decision"] == "ask", f"Expected ask for {rel_path}"
+
+    # *_response.md remains allowed case-insensitively across subdirs
+    res_resp = pretool_guardrails.evaluate_hook(
+        {
+            "cwd": str(tmp_path),
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": "Reviews/sub/2026-12-06_foo_RESPONSE.MD", "Content": "# Response"},
+            },
+        }
+    )
+    assert res_resp == {"decision": "allow"}
+
+
 # ---------------------------------------------------------------------------
 # 4. hooks.json wiring, CWD-independence, fail-open, and malformed stdin
 # ---------------------------------------------------------------------------
@@ -338,6 +483,70 @@ def test_malformed_stdin_and_missing_fields_fail_open():
         rc, payload = _run_script(bad_stdin)
         assert rc == 0
         assert payload == {"decision": "allow"}
+
+
+def test_non_utf8_stdin_and_transcript_fail_open_and_30mb_perf(tmp_path: Path):
+    # Invalid UTF-8 bytes directly on stdin -> fail-open allow with exit 0
+    proc = subprocess.run(
+        [sys.executable, str(HOOK_SCRIPT)],
+        input=b'\xff\xfe{"toolCall": {"name": "schedule"}}',
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout.decode("utf-8")) == {"decision": "allow"}
+
+    # Non-UTF-8 bytes in transcript head -> safely decoded with errors="replace"
+    bad_tx = tmp_path / "non_utf8_transcript.jsonl"
+    bad_tx.write_bytes(b'\xff\xfe\x80{"role":"user","text":"hello"}\n')
+    res_bad_tx = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(tmp_path / "reviews" / "new.md"), "Content": "# Review"},
+            },
+            "transcriptPath": str(bad_tx),
+        }
+    )
+    assert res_bad_tx["decision"] == "ask"
+
+    # 30 MB transcript (both multi-line and single-line) must stay bounded & fast
+    big_tx = tmp_path / "big_30mb.jsonl"
+    header = '{"role":"system","text":"You are the Independent Blind Reviewer"}\n'
+    chunk = ('{"role":"assistant","text":"' + ("x" * 1000) + '"}\n') * 31000
+    big_tx.write_text(header + chunk, encoding="utf-8")
+    assert big_tx.stat().st_size >= 30 * 1024 * 1024
+
+    t0 = time.perf_counter()
+    res_big = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(tmp_path / "reviews" / "big_ok.md"), "Content": "# Review"},
+            },
+            "transcriptPath": str(big_tx),
+        }
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert res_big == {"decision": "allow"}
+    assert elapsed_ms < 50.0
+
+    # 30 MB single-line (no newlines) must also read bounded head only
+    single_line_tx = tmp_path / "big_single_line_30mb.jsonl"
+    single_line_tx.write_bytes(b"A" * (30 * 1024 * 1024))
+    t1 = time.perf_counter()
+    res_single = pretool_guardrails.evaluate_hook(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(tmp_path / "reviews" / "single_ask.md"), "Content": "# Review"},
+            },
+            "transcriptPath": str(single_line_tx),
+        }
+    )
+    elapsed_single_ms = (time.perf_counter() - t1) * 1000.0
+    assert res_single["decision"] == "ask"
+    assert elapsed_single_ms < 50.0
 
 
 def test_hooks_json_pretooluse_structure_cwd_independent_and_fail_open(tmp_path: Path):

@@ -839,6 +839,28 @@ def test_p2_fixes_non_dict_manifest_branch_plumbing_apply_lock_and_locked_check_
             rc = update_plugin.main(
                 ["--check", "--plugin-root", str(plugin_dst), "--gemini-home", str(gem)]
             )
-        assert rc == 0
-        assert "Skipped update check" in out_buf.getvalue()
-        assert "None" not in out_buf.getvalue()
+    assert rc == 0
+    assert "Skipped update check" in out_buf.getvalue()
+    assert "None" not in out_buf.getvalue()
+
+
+def test_validate_staging_dir_requires_redline_guardrails_hooks(tmp_path: Path):
+    staging = tmp_path / "staging"
+    _copy_plugin_tree(staging)
+    update_plugin.validate_staging_dir(staging)
+
+    hooks_path = staging / "hooks.json"
+    hooks_data = json.loads(hooks_path.read_text(encoding="utf-8"))
+
+    # Missing llm-research-redline-guardrails -> raises
+    missing = {k: v for k, v in hooks_data.items() if k != "llm-research-redline-guardrails"}
+    hooks_path.write_text(json.dumps(missing), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="guardrails"):
+        update_plugin.validate_staging_dir(staging)
+
+    # Empty PreToolUse list -> raises
+    empty_pre = json.loads(json.dumps(hooks_data))
+    empty_pre["llm-research-redline-guardrails"]["PreToolUse"] = []
+    hooks_path.write_text(json.dumps(empty_pre), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="guardrails"):
+        update_plugin.validate_staging_dir(staging)

@@ -850,3 +850,72 @@ def test_colab_f01_serial_vs_same_route_concurrency_and_two_pronged_ops():
     for sec_name, sec in (("(e)", sec_e), ("(f)", sec_f)):
         assert "无论成败" in sec and "兵分两路" in sec, sec_name
         assert "深挖科学问题" in sec and "新试错" in sec, sec_name
+
+
+def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # 1. Line, body byte, and fence budgets stay intact
+    for path, max_body_bytes in (
+        (COLAB_SKILL_PATH, 15000),
+        (SKILL_PATH, 13500),
+    ):
+        text = path.read_text(encoding="utf-8")
+        assert len(text.splitlines()) <= 180, path.name
+        fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
+        assert fm_match is not None, path.name
+        assert len(fm_match.group(2).encode("utf-8")) <= max_body_bytes, path.name
+
+    assert len(re.findall(r"```bash\n(.*?)\n```", handoff_text, flags=re.DOTALL)) == 3
+    assert len(re.findall(r"```python\n(.*?)\n```", handoff_text, flags=re.DOTALL)) == 0
+
+    # 2. colab-gpu-experiment-ops/SKILL.md core execution rule
+    for token in (
+        "任何一张 GPU 卡",
+        "一抢到手",
+        "不管后续运行指令或盲审签发是否已到",
+        "第一时间就地预拉",
+        "绝不干等空载被系统回收",
+        "严禁触碰 Holdout",
+        "N>32",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+    # 3. gpu_idle_and_shared_cache.md §1 top first-priority default action
+    sec_1_cache = _extract_section(gpu_cache_text, "1.")
+    first_priority_idx = sec_1_cache.find("第一顺位默认动作")
+    baseline_item_idx = sec_1_cache.find("1. **允许的基础硬件热身与冻结基线**")
+    assert first_priority_idx != -1 and baseline_item_idx != -1
+    assert first_priority_idx < baseline_item_idx
+    for token in (
+        "任何一张 GPU 卡",
+        "一抢到手",
+        "不管后续运行指令或盲审签发是否已到",
+        "第一时间就地预拉",
+        "绝不干等空载被系统回收",
+    ):
+        assert token in sec_1_cache, f"Missing '{token}' in gpu_idle_and_shared_cache.md §1"
+
+    # 4. multi-session-research-ops/SKILL.md Step 3 & waiting rules
+    sec_2_skill = _extract_section(skill_text, "2.")
+    for token in (
+        "Step 3 实验循环",
+        "一抢到手",
+        "不管后续指令或签发是否已到",
+        "第一时间就地预拉模型缓存",
+        "绝不干等空载被系统回收",
+    ):
+        assert token in sec_2_skill, f"Missing '{token}' in multi-session SKILL.md §2"
+
+    # 5. handoff_templates.md (c) GPU Executor dispatch (State 1 & State 2)
+    sec_c = _extract_section(handoff_text, "(c)")
+    assert "```bash" not in sec_c and "```python" not in sec_c
+    for token in (
+        "WITHOUT waiting for follow-up instructions",
+        "before instructions or sign-off arrive",
+        "任何一张卡一抢到手，不管后续指令是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收",
+    ):
+        assert token in sec_c, f"Missing '{token}' in handoff_templates.md (c)"

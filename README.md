@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_scripts-ea580c?style=flat-square" alt="5 CLI scripts" />
     <img src="https://img.shields.io/badge/rules-7.5_KB_slim-0d9488?style=flat-square" alt="7.5 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-166_passed-15803d?style=flat-square" alt="166 passed" />
+    <img src="https://img.shields.io/badge/tests-167_passed-15803d?style=flat-square" alt="167 passed" />
   </p>
 
   <p>
@@ -122,7 +122,7 @@ flowchart LR
 
 - **全局防口嗨规则（[`global-rules/epistemic-discipline.md`](global-rules/epistemic-discipline.md)，`2,120 B`）**：安装至 `~/.gemini/config/rules/epistemic-discipline.md`，所有对话常驻约束“看清原貌核原件、先测再报完成、先通最小闭环、遇错直说、去自嗨、三成数据七成白话、防以偏概全与强阴性 `>= 5–6` 互异方向闸（串行单最优选＋后验重规划＋完一方向无论成败必兵分两路）”。
 - **科研专属规则（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.13.7` 精简版 `7,678 B` / `~7.5 KB`）**：随插件开关启停，相比早期 `9,829 B`（`~9.6 KB`）版本缩减 `21.9%` 上下文占用，完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔、串行单最优选后验重规划与完一方向无论成败兵分两路）、`reviews/` 只读隔离与省 Token 防空转硬规。
-- **全仓单测（13 个测试模块，166 项用例）**：
+- **全仓单测（13 个测试模块，167 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```

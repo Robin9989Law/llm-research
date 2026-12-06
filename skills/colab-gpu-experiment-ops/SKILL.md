@@ -12,6 +12,8 @@ description: >-
 
 ## 1. 实验执行核心纪律
 
+> **开卡第一顺位铁律（不等指令、抢卡即预拉）**：**任何一张 GPU 卡（含主卡、接力卡、备用测试卡）一抢到手，不管后续运行指令或盲审签发是否已到，第一时间就地预拉当前项目所需模型权重、分词器与非 Holdout 公开底座缓存至本地磁盘，绝不干等空载被系统回收**（同时严禁触碰 Holdout 或在无签发时擅跑 `N>32` 正式任务；细则见 `./references/gpu_idle_and_shared_cache.md` §1）。
+
 1. **外部基线与源码双向核对**：复现或对比 SOTA 基线必须同时核对原论文与官方源码（锁精确 commit SHA），并与我方主方法严格隔离。
 2. **主线优先 + 烟雾先行 + 模糊参数不猜填**：
    - 优先跑完核心主线再跑扩展；正式跑卡前先跑 `0` 算力检查（`pytest`、`--dry-run-scan-only`）与 `--smoke-test`/`--smoke-n`（零泄露、零 `NaN/Inf`）；
@@ -57,7 +59,7 @@ description: >-
 
 ## 4. 等待期防空转、共享缓存快测与 24h 防回收交接
 
-- **等待期防空转与共享缓存 `N<=32` 串行快测**：待审 `HOLD` 期间或闲置测试卡的隔离预计算（`raw_generations*.jsonl`、`input_fingerprint`、`FAISS` 索引、独立冻结 SHA 目录 `0.88 * VRAM` 探针、`N<=32` 串行单最优选快测及已锁定单一路线内部 CPU/GPU 异步叠跑），严格遵循 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；**严禁碰 Holdout**，探索期具体数值严禁入冻结正文，扩跑 `N>32` 或正式结论必先签 `GO_SMOKE`/`GO_FULL`。
+- **等待期防空转与共享缓存 `N<=32` 串行快测**：任何卡一抢到手须先按 §1 铁律不等后续指令第一时间就地预拉模型缓存（绝不干等空载被系统回收）；待审 `HOLD` 期间或闲置测试卡的隔离预计算（`raw_generations*.jsonl`、`input_fingerprint`、`FAISS` 索引、独立冻结 SHA 目录 `0.88 * VRAM` 探针、`N<=32` 串行单最优选快测及已锁定单一路线内部 CPU/GPU 异步叠跑），严格遵循 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；**严禁碰 Holdout**，探索期具体数值严禁入冻结正文，扩跑 `N>32` 或正式结论必先签 `GO_SMOKE`/`GO_FULL`。
 - **25 分钟保活与 VM 计时（`schedule` 唯一用途）**：接管/新开运行时立即读 `/proc/uptime`（或 `uptime -s`）记录真实 `vm_uptime_h`（禁按 `PID` 时长误判），建 `*/25 * * * *` `IsDaemon=true` 轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` + 检查日志/进程/`vm_uptime_h`），完成后 `manage_task(Action="kill")` 停护。遵守 `rules/AGENTS.md`，等待回传严禁设 `schedule` 轮询闹钟。
 - **单格/单元完即全量拉回铁律（严禁攒多格再拉）**：任意独立单元完成（`summary*.json` 落盘或退出码 `0`），必须在**当次 `*/25` 巡检内**立即把 `summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、诊断日志及可复用 `ckpt_lora_*` / `*.pt` 全量拉回本地双备份并核验非空。
 - **22 小时强制预撤离（`PRE_EVICTION_DRAIN`）**：每次 `*/25` 巡检核对 `vm_uptime_h`：一旦 **`vm_uptime_h >= 21.5h` 启动撤离（`22.0h` 硬死线）**，立即把增量 `.jsonl` 断点、`summary*.json`、日志、`*.pt`/`ckpt_lora_*` 与 `/tmp/*_sync.tar.gz` 拉回本地；估算无法在 `23.0h` 前完结则主动优雅停跑切新卡 `--resume`，严禁硬赌到 `23h+` 遭静默 `pruned`。

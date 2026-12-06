@@ -25,7 +25,7 @@ description: >-
 | **主控会话**（`Hydrogen High`） | 保持主上下文极轻：专职收发 `send_message`、跟踪门禁、派 `invoke_subagent` 干活、汇总结论与大白话答疑 | 严禁在主上下文直接干重活（检索/多文件排查/跑测/改码一律派子智能体）；禁自审签门禁与编辑 `reviews/*.md` |
 | **编码子智能体**（`invoke_subagent`） | 改码、写对抗式 `RED->GREEN` 单测、跑本地 `0-compute` 检查（`pytest`、`--dry-run-scan-only`）及写 `*_response.md` | 严禁推送未验改动、直连触发远程 GPU 跑卡或修改 `reviews/*.md` |
 | **独立盲审会话**（`Neon High`） | 保持主上下文极轻，唯一可维护 `reviews/*.md` 与签发门禁；每个交付物均新派 `1` 个全新零先验只读 `invoke_subagent` 评审 | 严禁在盲审主上下文直接承担重度读文件、全仓检索或批量跑测；严禁复用旧子智能体或主窗直审（否则视为无效非盲审）；禁直接改源码 |
-| **远程 GPU 会话**（`Hydrogen High`） | 主上下文仅留 `*/25` 保活、消息路由与汇总，实操派 `gpu-experiment-runner`；单格完成即全量回拉（禁攒多格），VM 满 `21.5–22h` 执行 `PRE_EVICTION_DRAIN` | 未获书面签发禁跑正式及 `N>32` 任务（仅允许按 §4 探索小样本快测车道跑非 Holdout `N<=32` 诊断，且严禁替代正式签发）；禁在 `STOP & FIX` 污染目录续跑 |
+| **远程 GPU 会话**（`Hydrogen High`） | 主上下文仅留 `*/25` 保活、消息路由与汇总，实操派 `gpu-experiment-runner`；抢卡即第一时间预拉模型缓存防空载回收；单格完成即全量回拉（禁攒多格），VM 满 `21.5–22h` 执行 `PRE_EVICTION_DRAIN` | 未获书面签发禁跑正式及 `N>32` 任务（仅允许按 §4 探索小样本快测车道跑非 Holdout `N<=32` 诊断，且严禁替代正式签发）；禁在 `STOP & FIX` 污染目录续跑 |
 
 *测试审计配合 `@skill:experiment-redline-audit`，硬件与 Colab 执行配合 `@skill:colab-gpu-experiment-ops`。*
 
@@ -40,7 +40,7 @@ description: >-
 - **六步流转骨架**（完整细节见 `./references/session_lifecycle_ops.md` §2）：
   - **Step 1 立题**：主控转想法 -> 盲审按 `@skill:research-novelty-and-framing-audit` 先查后断、原文核对与反证。
   - **Step 2 设计与预审**：主控敲定“做与不做”并起草方案（硬性写死下方决策树）；**重型/核心改动须先就方案文档签发 `GO_PLAN` 再写代码**，随后连同 `0-compute` 验证与干净 `commit SHA` 送审预核。
-  - **Step 3 实验循环**：按以下 **主动前置分流决策树**、**等待期防空转**与 **`Smoke -> Fix -> Full`** 闭环推进，单格完即于当次 `*/25` 回拉，满 `21.5–22h` 执行 `PRE_EVICTION_DRAIN`。
+  - **Step 3 实验循环**：**任何一张卡一抢到手，不管后续指令或签发是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收**（严禁碰 Holdout 或无签发擅跑 `N>32`）；再按 **主动前置分流决策树**、**等待期防空转**与 **`Smoke -> Fix -> Full`** 闭环推进，单格完即于当次 `*/25` 回拉，满 `21.5–22h` 执行 `PRE_EVICTION_DRAIN`。
   - **Step 4–6 数据、图表与写稿**：`audit_dataset.py` + `audit_stats.py` 审定重做/锁数 -> `audit_paper.py` 过线后再呈用户 -> 先大纲过审再按 `@skill:paper-writing-and-polishing` “逐块写、逐块评”，收口签 `GO_CLOSEOUT` 接 `@skill:mock-review-and-rebuttal`。
 
 ### 主动前置分流决策树（Pre-Registered Decision Tree）与等待期安全规则
@@ -50,7 +50,7 @@ description: >-
   - **结局 C（梯度反伤或底座无余量）**：主/副梯度失衡、高熵噪点或目标底座 `doc_headroom < 10 pp`，因底座饱和切往高余量任务及 `HOLD` 停当前跑卡可即刻执行（仅标 `[底座/任务]` 作用域）；但不得借此直接判方法论失败或全线收工。
   - **冻结/转切/换题前置反事实分诊闸**：执行层对饱和底座切高余量任务或停当前卡 `HOLD` 可即刻落盘（标 `[底座/任务]`），但任何**方法论降级、方法论失败定性、全线冻结或换新题**，必须附 `[实现/超参/规模]` 作用域并同时满足 **`>= 5–6` 个互异方向性探索失败**（跨越**层位、容量、对齐目标、优化配方**、架构变体或跨社区替代路线中至少 `5` 个独立方向且各自排净工程假阴性）+ `experiment-redline-audit` 四维反事实分诊 + **`已观测事实 / 待排工程假阴性 / 缺失对照`** 三栏摊平；`< 5` 个方向严禁停摆收工、贴“本质不可行/信息论死结”标签或推“全线冻结/换新题”，只记窄设定局部观测并推进下一互异方向；**多路线探索必须串行推进，每次只做当前最有把握的 `1` 条路线，做完后基于实证后验动态重规划下一路线（禁并行铺多路线浪费 CU 或机械照旧表硬跑；同维调学习率/换种子仅计 `1` 个方向）；且每方向完结（无论成败）后验复盘必兵分两路：一路盘点至今全部真实数据与结论、深挖凝练最深刻有创新价值的科学问题深入探索，另一路依最新后验开辟新互异试错方向（落卡仍坚持只跑最有把握的 `1` 条）**。
   - **严禁“一次性无门控连跑完 `C1→C2→C3` 全套消融”**——多臂消融默认**逐格回报诊断灯过门控后再起下一臂**。
-- **等待期与 `0-GPU Pre-Sync`**：待审分支保持 `HOLD`，先远端同步跑 `pytest` 与 `--dry-run-scan-only`；若显卡就绪，按 **评审等待期防显卡空转**（[gpu_idle_and_shared_cache.md](../colab-gpu-experiment-ops/references/gpu_idle_and_shared_cache.md)）仅做缓存预热、合成探针（`<= 0.88 * VRAM`）或独立隔离 frozen SHA 目录的 `GO`-locked 上游基线。严禁碰 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁在 `STOP & FIX` 目录续跑；收到 `GO_SMOKE`/`GO_FULL` 立即抢占切回，长等无安全任务即停 `40GB` `A100` 止损。
+- **等待期与 `0-GPU Pre-Sync`**：待审分支保持 `HOLD`，先远端同步跑 `pytest` 与 `--dry-run-scan-only`；任何卡一抢到手不等后续指令即第一时间就地预拉模型缓存防空载被系统回收，并按 **评审等待期防显卡空转**（[gpu_idle_and_shared_cache.md](../colab-gpu-experiment-ops/references/gpu_idle_and_shared_cache.md)）仅做缓存预热、合成探针（`<= 0.88 * VRAM`）或独立隔离 frozen SHA 目录的 `GO`-locked 上游基线。严禁碰 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁在 `STOP & FIX` 目录续跑；收到 `GO_SMOKE`/`GO_FULL` 立即抢占切回，长等无安全任务即停 `40GB` `A100` 止损。
 
 ## 3. `HOLD`、`STOP & FIX`、复审锁与 `User Ruling` 红线
 

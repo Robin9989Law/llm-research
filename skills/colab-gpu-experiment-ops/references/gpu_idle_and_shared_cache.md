@@ -4,10 +4,12 @@
 
 ## 1. 评审等待期防空转与“可复用指纹隔离预计算”（Avoid GPU Idle During Review Waits / 评审等待期防空转）
 
+> **开卡后第一顺位默认动作（不等指令、抢卡即预拉）**：**任何一张 GPU 卡（含主卡、接力卡、备用测试卡）一抢到手，不管后续运行指令或盲审签发是否已到，第一时间就地预拉当前项目所需模型权重、分词器与非 Holdout 公开底座缓存至本地磁盘，绝不干等空载被系统回收**——预拉启动或落盘后，再无缝衔接下方等待期显存/吞吐探针与安全隔离预计算（全程严禁触碰 Holdout 或在无签发时擅跑 `N>32` 正式任务）。
+
 与 `@skill:multi-session-research-ops` 对齐：当显卡已经开着、而待审分支正在等待盲审签字（`HOLD` 状态）或预判后续可能因代码小 Bug / 样本量不足补跑时，**不要让显卡干等空转**，但必须把计算严格锁在**与未审批代码、作废目录和 Holdout 测试集彻底隔离**的可复用预计算范围内：
 
 1. **允许的基础硬件热身与冻结基线**：
-   - 把模型权重与分词器预拉到本地 `cache`；
+   - 把模型权重与分词器预拉到本地 `cache`（抢卡后第一顺位默认动作即已触发，此处核验并补齐非 Holdout 公开底座缓存）；
    - 用合成/公开虚拟输入实测显存与吞吐探针（确认峰值 `<= 0.88 * VRAM`、KV-cache 合理且 OOM 减半兜底生效）；
    - 跑 **already-frozen, `GO`-locked** 解耦基线或上游映射器：**MUST execute inside a separate isolated directory checked out at the `GO`-locked frozen commit SHA**（在独立隔离目录中检出至 `GO`-locked 冻结 commit SHA，严禁在刚同步了未过审 `<commit_sha>` 的同一目录运行），或仅在通过 `git diff <frozen_sha> <commit_sha>` 证明 `zero shared loader/util/config changes`（loader/util/config 零共享改动）后才允许运行。
 2. **三大可复用预计算优先项（绝不碰 Holdout 测试集或未定稿分支逻辑）**：

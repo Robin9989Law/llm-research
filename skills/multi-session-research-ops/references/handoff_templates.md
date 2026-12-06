@@ -256,6 +256,7 @@ Requested Decision:
 Reason: <awaiting_reviewer_signoff_or_STOP_AND_FIX>
 Actions allowed while on HOLD:
 - Keep healthy runtime/keepalive alive (no paid benchmark compute).
+- [抢卡即预拉硬铁律] Immediately upon acquiring ANY GPU (main, relay, or fallback test card), pre-pull required model weights, tokenizers, and non-Holdout base cache to local disk WITHOUT waiting for follow-up instructions or sign-off — 任何一张卡一抢到手，不管后续指令是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收 (NEVER touch Holdout or run pending N>32 evals).
 - If tainted outputs exist from `<old_commit_sha>`, quarantine them to
   `<outputs_dir>/archive_<reason>/` — never overwrite or `--resume` over them.
 ```
@@ -272,8 +273,9 @@ Delegate via `invoke_subagent`:
    - If remote Colab workspace has no `.git` (e.g. `/content/<repo>`): upload/extract `git archive <commit_sha>` and verify 100% file parity (0 mismatches) against local `<commit_sha>`.
 3. Run `<python_or_venv> -m pytest -q` and `--dry-run-scan-only --seed <smoke_seed>` -> verify `eval_manifest.set_sha256` & `content_manifest.set_sha256` match `<sha256>`.
 4. Optional `Safe GPU-Prep` (评审等待期防显卡空转 — run ONLY if a GPU is already provisioned, keeping output dirs clean and isolated from `<commit_sha>`):
+   - First-priority default upon acquiring ANY GPU (even before instructions or sign-off arrive): immediately pre-pull model weights, tokenizers, and non-Holdout base cache to local disk — 任何一张卡一抢到手，不管后续指令是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收.
    - Allowed safe GPU tasks:
-     (a) Model & tokenizer cache warmup (download weights/tokenizers into local cache);
+     (a) Model & tokenizer cache warmup (verify/complete downloading weights/tokenizers into local cache);
      (b) Real VRAM / KV-cache / chat-template / throughput hardware probe on synthetic or public dummy inputs (verify peak `<= 0.88 * VRAM` and OOM batch-halving fallback);
      (c) Already-`GO`-locked, frozen decoupled upstream baseline or mapper fit (`<frozen_baseline_cmd_or_none>`, sharing zero code/input/output-dir dependency with the pending branch): MUST execute in a **separate isolated directory checked out at the `GO`-locked frozen commit SHA** (NEVER inside the same directory just synced in Step 2 to the pending unapproved `<commit_sha>`), OR only after an explicit `git diff <frozen_sha> <commit_sha>` verification proving zero shared loader/util/config changes between the frozen SHA and pending `<commit_sha>`.
      (d) Fingerprint-isolated reusable precomputation (NEVER touch Holdout or unapproved model logic): save unparsed `raw_generations.jsonl` (raw text/logprobs/tokens per `item_id` so CPU parser/scorer fixes skip GPU reruns), input-only shared caches (embeddings/FAISS indices, fixed system-prompt KV prefixes), and approved expansion-pool `item_id` shards with `--resume`. Every artifact MUST bind `input_fingerprint` (`git SHA + prompt_template_hash + model_weights_sha + decode_params_sha`) in an isolated cache dir and auto-invalidate/recompute on any mismatch (NEVER reuse stale cache).

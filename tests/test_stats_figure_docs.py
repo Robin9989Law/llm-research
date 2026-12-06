@@ -300,3 +300,29 @@ def test_redline_audit_negative_counterfactual_triage_and_bidirectional_disclosu
         "全线冻结 / 换新题",
     ):
         assert token in redlines_cli, f"Missing '{token}' in {REDLINES_CLI_DOC.name}"
+
+
+def test_redline_audit_five_to_six_directional_exploration_gate():
+    redline_skill = REDLINE_SKILL.read_text(encoding="utf-8")
+    redlines_cli = REDLINES_CLI_DOC.read_text(encoding="utf-8")
+
+    for token in (
+        "5–6` 个互异方向性探索",
+        "已实测互异方向探索计数 >= 5–6",
+        "< 5` 个方向严禁收工",
+        "下一互异方向方案",
+    ):
+        assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
+
+    sec_5 = re.search(r"## 5\. 阴性结果四维反事实分诊检查表.*$", redlines_cli, flags=re.DOTALL)
+    assert sec_5 is not None
+    sec_5_text = sec_5.group(0)
+    for token in (
+        "5–6` 个互异方向性探索",
+        "已实测互异方向探索计数表",
+        "已实测互异方向探索计数",
+        "下一互异方向探索方案",
+        "禁止收工",
+        "窄设定局部观测",
+    ):
+        assert token in sec_5_text, f"Missing '{token}' in redlines_and_cli_guide.md §5"

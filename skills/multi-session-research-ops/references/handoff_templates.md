@@ -340,25 +340,26 @@ Target Commit SHA / Doc: `<commit_sha_or_doc_path>`
 Reviewer Archive (只读原件): `<reviews/YYYY-MM-DD_<stage>_review.md>`
 表达要求：全程使用通俗直白的简体中文大白话讲清问题与实际影响（不堆砌黑话或未解释缩写，直到最后撰写正式论文才用学术表达）。
 
-一、四项实质性签收核查（GO_* / CONDITIONAL 必填；Stage-0 GO_PLAN 按括号说明适配 Q1/Q2）：
+一、四项实质性签收核查（GO_* / CONDITIONAL 必填；`STOP & FIX` 若涉及冻结/降级/换题亦必附 Q3 三栏分诊与方向计数；Stage-0 GO_PLAN 按括号说明适配 Q1/Q2）：
 1. Q1 数据与产物真实性 (Artifact/Data Authenticity; Stage-0 适配为前置输入与问题边界核对):
-   - 已核验本地/远端真实文件、日志或预注册输入文档：`<path_or_manifest>`
+   - 已核验本地/远端真实文件、日志或预注册输入文档：`<本地/远端路径或输入清单>`
    - `eval_manifest.set_sha256`: `<sha256>` | `content_manifest.set_sha256`: `<sha256>`（Stage-0 填输入数据集/方案哈希或 N/A）
 2. Q2 基线执行与参数等价性 (Baseline Execution/Config Parity; Stage-0 适配为基线公平性与预算核对):
-   - 对照基线、提示预算、超参或 Stage-0 算力预算等价性核验结论：`<verified_parity_details>`
+   - 对照基线、提示预算、超参或 Stage-0 算力预算等价性核验结论：`<已核验等价细节>`
 3. Q3 主张强度与证据对齐 (Claim-Strength Alignment; 正负结论双向适用):
    - 对齐结论：`EXACT` | `NARROWER`
-   - 作用域标签（正负结论均须写明 `[实现/超参/规模]`，单实现失败禁升格为全称壁垒或信息论死结）：`<[implementation/hyperparams/scale]>`
-   - 若为 `NARROWER` 或受限签收，明确写明降级后边界：`<exact_narrowed_claim_boundary>`
-   - 若触发冻结、降级或建议换题，必填反事实分诊（层位 / 容量 / 对齐目标 / 优化配方）与三栏摊平：
-     - 已观测事实：`<scoped_facts_with_exact_metrics>`
-     - 待排工程假阴性：`<layer_capacity_alignment_recipe_checks_pending>`
-     - 缺失对照：`<missing_counterfactual_controls_before_freeze_or_pivot>`
+   - 作用域标签（正负结论均须写明 `[实现/超参/规模]` 或 `[底座/任务]`，单实现失败禁升格为全称壁垒或信息论死结）：`<[实现/超参/规模] 或 [底座/任务]>`
+   - 若为 `NARROWER` 或受限签收，明确写明降级后边界：`<精确收窄后的主张边界>`
+   - 若触发冻结、方法论降级或建议换题（含 `STOP & FIX` 涉及冻结/换题），必填反事实分诊（层位 / 容量 / 对齐目标 / 优化配方）、互异方向计数与三栏摊平：
+     - 已实测互异方向数：`<K> / >=5-6`（需 `>= 5–6` 个互异方向失败才准判方法论失败，否则禁收工，只记窄设定局部观测并列下一互异方向）
+     - 已观测事实：`<限域实测指标、诊断灯与精确来源（转发数值/SHA/ID/模型须核原件）>`
+     - 待排工程假阴性：`<层位/容量/对齐目标/优化配方待查对照>`
+     - 缺失对照与下一互异方向：`<冻结或换题前必补的反事实对照与下一互异方向方案>`
 4. Q4 主动证伪尝试 (Falsification Attempt, >= 1 次):
-   - 证伪目标：`<what_redline_or_assumption_was_tested>`
-   - 精确锚点：`file:line` `<path/to/file>:<line>`（或 manifest `SHA-256: <hash>`）
-   - 原文摘录：`> <verbatim_quoted_line_or_output>`
-   - 核验结果：`<refuted_leak_or_confirmed_guard>`
+   - 证伪目标：`<被检验的红线或前提假设>`
+   - 精确锚点（转发 `会话 ID / commit SHA / 模型 / 实测数值` 必核原件）：`file:line` `<路径:行号>`（或 manifest `SHA-256: <哈希>`）
+   - 原文摘录：`> <逐字摘录原行或实测输出>`
+   - 核验结果：`<证实泄露缺陷或确认防线有效>`
 
 二、复审锁范围与问题分级 (Scope Lock Classification)：
 - Blocking Findings (仅限：① 上轮阻塞项未关闭；② 本次 `git diff` 新引入 P0/P1 回归 `origin=regression`；③ 附确凿 `file:line` + 反例的漏检存量 P0 科学硬伤 `origin=missed_p0`):
@@ -391,19 +392,19 @@ Edit Status: `FROZEN` | GPU Status: `HOLD`
 1. 核心分歧:
    - <用通俗直白的简体中文大白话描述双方围绕同一 Finding ID 或核心设计/边界的实质分歧，不堆砌黑话或未解释缩写，直到最后撰写正式论文阶段才切换学术表达>
 
-2. 双方证据与复现输出:
-   - Blind Reviewer 证据: `<path>:<line>` — `<verbatim_quote_and_counterexample_output>`
-   - Coordinator / Coding Subagent 证据: `<path>:<line>` — `<command_and_exact_output>`
+2. 双方证据与复现输出（所有 `会话 ID / commit SHA / 模型 / 实测数值` 须核对原件）:
+   - Blind Reviewer 证据: `<路径>:<行号>` — `<逐字原文摘录与反例输出>`
+   - Coordinator / Coding Subagent 证据: `<路径>:<行号>` — `<实测命令与精确输出>`
 
 3. 影响边界:
-   - 受影响主张/指标/阶段：`<exact_metrics_claims_and_stages_affected>`
-   - 局部作用域与三栏摊平（反事实分诊：层位 / 容量 / 对齐目标 / 优化配方；未排净前禁推全线冻结/换新题）：`[实现/超参/规模]: <scope>` | 已观测事实: `<...>` | 待排工程假阴性: `<...>` | 缺失对照: `<...>`
+   - 受影响主张/指标/阶段：`<受影响的精确指标、主张与阶段>`
+   - 局部作用域、方向计数与三栏摊平（反事实分诊：层位 / 容量 / 对齐目标 / 优化配方；`已实测互异方向数` 需 `>= 5–6` 个互异方向失败才准判方法论失败，否则禁收工，未排净前禁推全线冻结/换新题）：`[实现/超参/规模]: <作用域>` | 已实测互异方向数: `<K / >=5-6>` | 已观测事实: `<...>` | 待排工程假阴性: `<...>` | 缺失对照: `<...>`
    - 是否触及不可豁免实证红线（`data leakage` / `fabricated/altered metrics` / `invalid statistical口径` / `undisclosed truncation or limitations`）：`<YES_BLOCKED_FROM_USER_RULING | NO>`
 
 4. 三选一收口路径:
-   - [选项 1] `0-compute` 判别测试 (Tie-Breaker Test): `<exact_cpu_or_analytical_check_to_settle>`
-   - [选项 2] `CONDITIONAL (NARROWER)` 降级或砍枝: `<exact_narrowed_scope_or_dropped_branch>`
-   - [选项 3] 提交用户终裁 (`User Ruling`): `<specific_engineering_tooling_model_scope_or_presentation_question>`
+   - [选项 1] `0-compute` 判别测试 (Tie-Breaker Test): `<用于裁决的 0-compute 或解析核验命令>`
+   - [选项 2] `CONDITIONAL (NARROWER)` 降级或砍枝: `<精确收窄后的作用域或砍掉的分支>`
+   - [选项 3] 提交用户终裁 (`User Ruling`): `<具体工程、工具链、模型范围或表达取舍问题>`
 
 ---
 [USER RULING RECORD]（等待用户裁决期间 GPU 严格保持 `HOLD`）

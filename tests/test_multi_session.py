@@ -720,3 +720,43 @@ def test_multi_session_anti_overgeneralization_triage_and_fact_fields():
         assert "已观测事实" in sec and "待排工程假阴性" in sec and "缺失对照" in sec, sec_name
     assert "正负结论双向适用" in sec_e
     assert "全线冻结/换新题" in sec_f
+
+
+def test_five_to_six_directional_gate_and_f01_f02_closures():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # F-01: base/task saturation switch vs methodology freeze/pivot in multi-session & colab
+    sec_tree = re.search(
+        r"### 主动前置分流决策树.*?(?=## 3\.|\Z)",
+        skill_text,
+        flags=re.DOTALL,
+    )
+    assert sec_tree is not None
+    tree_text = sec_tree.group(0)
+    for token in (
+        "[底座/任务]",
+        "doc_headroom < 10 pp",
+        "方法论降级、方法论失败定性、全线冻结或换新题",
+        "5–6` 个互异方向性探索失败",
+        "< 5` 个方向",
+        "窄设定局部观测",
+        "下一互异方向",
+    ):
+        assert token in tree_text, f"Missing '{token}' in Pre-Registered Decision Tree"
+
+    for token in ("[底座/任务]", "5–6` 个互异方向探索", "不可跳过"):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+    # F-02: handoff_templates (e) and (f) unified Chinese placeholders, STOP & FIX triage, original-doc verification & 5-6 directions
+    sec_e = _extract_section(handoff_text, "(e)")
+    sec_f = _extract_section(handoff_text, "(f)")
+    for sec_name, sec in (("(e)", sec_e), ("(f)", sec_f)):
+        assert "已实测互异方向数" in sec, sec_name
+        assert "5–6" in sec, sec_name
+        assert "核原件" in sec or "核对原件" in sec, sec_name
+        assert "<[implementation/hyperparams/scale]>" not in sec, sec_name
+        assert "<scoped_facts_with_exact_metrics>" not in sec, sec_name
+    assert "STOP & FIX` 若涉及冻结/降级/换题" in sec_e
+    assert "[底座/任务]" in sec_e

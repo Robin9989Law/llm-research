@@ -527,7 +527,46 @@ def build_anchor(repo_path: Path | str, *, max_bytes: int = DEFAULT_ANCHOR_MAX_B
     def _encoded_len(obj: dict[str, Any]) -> int:
         return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
-    # Progressively trim to guarantee serialized JSON stays <= max_bytes
+    def _truncate_utf8(text: str, limit_bytes: int, suffix: str = "") -> str:
+        if limit_bytes <= 0 or not text:
+            return ""
+        if len(text.encode("utf-8")) <= limit_bytes:
+            return text
+        suf_bytes = suffix.encode("utf-8")
+        if len(suf_bytes) >= limit_bytes:
+            raw = text.encode("utf-8")[:limit_bytes]
+            while raw:
+                try:
+                    return raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    raw = raw[:-1]
+            return ""
+        raw = text.encode("utf-8")[: limit_bytes - len(suf_bytes)]
+        while raw:
+            try:
+                return raw.decode("utf-8") + suffix
+            except UnicodeDecodeError:
+                raw = raw[:-1]
+        return suffix
+
+    def _fit_field(key: str, cap_bytes: int | None, suffix: str) -> None:
+        val = str(payload.get(key) or "")
+        if not val:
+            return
+        cur_bytes = len(val.encode("utf-8"))
+        excess = _encoded_len(payload) - max_bytes
+        if excess <= 0:
+            return
+        target_bytes = cur_bytes - excess
+        if cap_bytes is not None:
+            target_bytes = min(cap_bytes, max(0, target_bytes))
+        else:
+            target_bytes = max(0, target_bytes)
+        payload[key] = _truncate_utf8(val, target_bytes, suffix=suffix)
+        while _encoded_len(payload) > max_bytes and payload[key]:
+            payload[key] = payload[key][:-1]
+
+    # Progressively trim to guarantee serialized JSON stays <= max_bytes (UTF-8 byte-safe)
     while _encoded_len(payload) > max_bytes and payload["status_short"]:
         payload["status_short"].pop()
         payload["status_truncated"] = True
@@ -536,10 +575,21 @@ def build_anchor(repo_path: Path | str, *, max_bytes: int = DEFAULT_ANCHOR_MAX_B
         payload["research_truncated"] = True
     if _encoded_len(payload) > max_bytes and len(payload["head_sha"]) > 12:
         payload["head_sha"] = payload["head_sha"][:12]
-    if _encoded_len(payload) > max_bytes and len(payload["latest_review"]) > 40:
-        payload["latest_review"] = payload["latest_review"][:37] + "..."
     if _encoded_len(payload) > max_bytes:
-        payload["branch"] = payload["branch"][:24]
+        _fit_field("latest_review", 40, "...")
+    if _encoded_len(payload) > max_bytes:
+        _fit_field("branch", 24, "...")
+    if _encoded_len(payload) > max_bytes:
+        _fit_field("latest_review", None, "...")
+    if _encoded_len(payload) > max_bytes:
+        _fit_field("branch", None, "...")
+    for opt_flag in ("research_truncated", "status_truncated"):
+        if _encoded_len(payload) > max_bytes and opt_flag in payload:
+            del payload[opt_flag]
+    if _encoded_len(payload) > max_bytes and len(payload["head_sha"]) > 7:
+        payload["head_sha"] = payload["head_sha"][:7]
+    if _encoded_len(payload) > max_bytes:
+        _fit_field("head_sha", None, "")
 
     return payload
 

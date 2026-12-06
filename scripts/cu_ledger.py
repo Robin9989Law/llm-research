@@ -66,12 +66,16 @@ def _format_utc_iso(ts_val: str | None) -> tuple[str, float]:
     return now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), now_dt.timestamp()
 
 
-def _validate_finite_float(value: float | None, name: str) -> float | None:
+def _validate_finite_float(
+    value: float | None, name: str, *, allow_negative: bool = False
+) -> float | None:
     if value is None:
         return None
     val = float(value)
     if not math.isfinite(val):
         raise ValueError(f"{name} must be a finite number, got {value!r}")
+    if not allow_negative and val < 0:
+        raise ValueError(f"{name} must be non-negative, got {value!r}")
     return val
 
 
@@ -198,7 +202,14 @@ def summarize_ledger(
     by_account: dict[str, dict[str, Any]] = {}
     session_states: dict[tuple[str, str], dict[str, Any]] = {}
 
-    for entry in entries:
+    indexed_entries: list[tuple[tuple[int, float, int], dict[str, Any]]] = []
+    for idx, entry in enumerate(entries):
+        ts_val = _parse_iso_ts(entry.get("timestamp"))
+        sort_key = (0 if ts_val is not None else 1, ts_val if ts_val is not None else 0.0, idx)
+        indexed_entries.append((sort_key, entry))
+    indexed_entries.sort(key=lambda item: item[0])
+
+    for _, entry in indexed_entries:
         account = str(entry.get("account") or "default")
         gpu = str(entry.get("gpu") or "unknown")
         status = str(entry.get("status") or "").strip().lower()
@@ -245,7 +256,9 @@ def summarize_ledger(
             },
         )
         st["latest_status"] = status
-        if isinstance(vm_uptime_h, (int, float)) and not isinstance(vm_uptime_h, bool):
+        if status in TERMINAL_STATUSES:
+            st["latest_vm_uptime_h"] = None
+        elif isinstance(vm_uptime_h, (int, float)) and not isinstance(vm_uptime_h, bool):
             st["latest_vm_uptime_h"] = float(vm_uptime_h)
 
         if status in IDLE_HOLD_STATUSES:

@@ -82,6 +82,11 @@ def test_schedule_denies_subagent_and_peer_polling(args: dict[str, Any]):
             {"DurationSeconds": 45, "Prompt": "check if worker agent finished"},
             "不要用/schedule等待回传",
         ),
+        # F-07: expanded negation window {0,24}
+        (
+            {"DurationSeconds": 60, "Prompt": "轮询子智能体进度"},
+            "不要在这个盲审对话里使用任何形式的新建 /schedule",
+        ),
     ],
 )
 def test_schedule_negation_blocks_user_allowlist(
@@ -503,8 +508,11 @@ def test_reviews_guard_strict_identity_and_case_subdir_bypasses(tmp_path: Path):
     for idx, header in enumerate(
         (
             '{"role":"system","text":"You are the Independent Blind Reviewer (评审会话) for proj. Coordinator conversation ID: abc"}\n',
+            '{"role":"system","text":"You are the fresh Independent Blind Reviewer for v0.14.0 audit."}\n',
+            '{"role":"system","text":"You are the new zero-prior Blind Reviewer for this repo."}\n',
             '{"title":"llm-research | 评审会话 (Blind Reviewer)","tags":["research-reviewer"]}\n',
             '{"role":"system","text":"你是独立盲审，负责审查本仓库改动，等待主控会话提交"}\n',
+            '{"role":"system","text":"你是本轮新派的全新零先验只读独立盲审，负责审查本仓库改动"}\n',
         )
     ):
         rev_tx = tmp_path / f"rev_tx_{idx}.jsonl"
@@ -520,6 +528,21 @@ def test_reviews_guard_strict_identity_and_case_subdir_bypasses(tmp_path: Path):
             }
         )
         assert res_ok == {"decision": "allow"}
+        # F-05: same blind reviewer headers must block schedule(IsDaemon=True, */25, GPU保活)
+        res_sched_deny = pretool_guardrails.evaluate_hook(
+            {
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {
+                        "IsDaemon": True,
+                        "CronExpression": "*/25 * * * *",
+                        "Prompt": "GPU 保活",
+                    },
+                },
+                "transcriptPath": str(rev_tx),
+            }
+        )
+        assert res_sched_deny["decision"] == "deny"
 
     # F-03: Case variations and nested subdirectories under reviews/ must be protected
     for rel_path in (
@@ -897,3 +920,57 @@ def test_hooks_json_pre_invocation_cwd_independent_and_fail_open(tmp_path: Path)
     out = json.loads(res_ok.stdout)
     assert "injectSteps" in out
     assert "session_rotate.py" in out["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+
+def test_pre_invocation_long_first_line_timestamp_f07(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    plugin_root = tmp_path / "plugin_f07"
+    plugin_root.mkdir()
+    (plugin_root / "plugin.json").write_text('{"name":"llm-research","version":"0.14.0"}', encoding="utf-8")
+    (plugin_root / ".install-meta.json").write_text(
+        json.dumps({"installed_version": "0.14.0", "installed_at": "2026-12-06T10:00:00Z"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLM_RESEARCH_ROTATE_BYTES", "10000000")
+    mark_dir = tmp_path / "marks_f07"
+
+    # Case 1: >8192 B first line with timestamp at the end (16 KB)
+    tx_16k = tmp_path / "tx_16k.jsonl"
+    tx_16k.write_text(
+        '{"text":"' + ("z" * 16000) + '","timestamp":"2026-12-06T09:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    res_16k = pretool_guardrails.evaluate_pre_invocation(
+        {"hookEventName": "PreInvocation", "conversationId": "conv-16k", "transcriptPath": str(tx_16k)},
+        plugin_root=plugin_root,
+        state_dir=mark_dir,
+    )
+    assert "injectSteps" in res_16k
+    assert "v0.14.0" in res_16k["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    # Case 2: >262144 B first line with timestamp near the start (regex fallback)
+    tx_300k = tmp_path / "tx_300k.jsonl"
+    tx_300k.write_text(
+        '{"timestamp":"2026-12-06T09:00:00Z","text":"' + ("w" * 300000) + '"}\n',
+        encoding="utf-8",
+    )
+    res_300k = pretool_guardrails.evaluate_pre_invocation(
+        {"hookEventName": "PreInvocation", "conversationId": "conv-300k", "transcriptPath": str(tx_300k)},
+        plugin_root=plugin_root,
+        state_dir=mark_dir,
+    )
+    assert "injectSteps" in res_300k
+    assert "v0.14.0" in res_300k["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    # Performance stays < 5ms even on 300 KB first line
+    t0 = time.perf_counter()
+    for _ in range(20):
+        assert (
+            pretool_guardrails.evaluate_pre_invocation(
+                {"hookEventName": "PreInvocation", "conversationId": "conv-300k", "transcriptPath": str(tx_300k)},
+                plugin_root=plugin_root,
+                state_dir=mark_dir,
+            )
+            == {}
+        )
+    avg_ms = (time.perf_counter() - t0) * 1000.0 / 20.0
+    assert avg_ms < 5.0

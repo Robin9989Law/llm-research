@@ -43,7 +43,7 @@ _USER_SCHEDULE_RE = re.compile(
 )
 _USER_SCHEDULE_NEGATION_RE = re.compile(
     r"(?:禁止|严禁|不要|勿|不可|不得|别|切勿|do\s+not|don't|never|forbid(?:den)?)"
-    r"[^\n，,。.;；!！?？]{0,16}(?:/?schedule|闹钟|定时)",
+    r"[^\n，,。.;；!！?？]{0,24}(?:/?schedule|闹钟|定时)",
     re.IGNORECASE,
 )
 _GPU_KEEPALIVE_PROMPT_RE = re.compile(
@@ -106,10 +106,10 @@ _SAFE_GIT_SUBCMDS = frozenset({"diff", "show", "log", "grep", "status", "commit"
 _REVIEWS_MD_RE = re.compile(r"(?:^|/)reviews/.+\.md$", re.IGNORECASE)
 _BLIND_REVIEWER_ROLE_RE = re.compile(
     r"(?:"
-    r"You\s+are\s+(?:the\s+)?(?:Independent\s+)?Blind\s+Reviewer"
-    r"|[你我]是[^，,。.;；!！\n主控实验等待向]{0,10}(?:独立盲审|评审会话)"
-    r"|作为[^，,。.;；!！\n主控实验等待向]{0,6}(?:独立盲审|评审会话)"
-    r"|Role\s*[:：]\s*(?:Independent\s+)?Blind\s+Reviewer"
+    r"You\s+are\s+(?:the\s+|a\s+)?(?:(?:fresh|new|zero-prior|independent|readonly|read-only|isolated)\s+){0,4}Blind\s+Reviewer"
+    r"|[你我]是(?:(?!(?:主控|实验|等待|向))[^，,。.;；!！\n]){0,20}(?:独立盲审|评审会话)"
+    r"|作为(?:(?!(?:主控|实验|等待|向))[^，,。.;；!！\n]){0,20}(?:独立盲审|评审会话)"
+    r"|Role\s*[:：]\s*(?:(?:fresh|new|zero-prior|independent|readonly|read-only|isolated)\s+){0,4}Blind\s+Reviewer"
     r"|llm-research\s*\|\s*评审会话"
     r"|\|\s*评审会话\s*\(Blind\s+Reviewer\)"
     r"|[\"']?tags[\"']?\s*[:：]\s*\[[^\]]*[\"']research-reviewer[\"']"
@@ -628,25 +628,49 @@ def _parse_iso_ts(value: Any) -> float | None:
     return dt.timestamp()
 
 
+_TS_FALLBACK_RE = re.compile(
+    r'"(?:timestamp|createTime|createdAt|ts|time)"\s*:\s*(?:"([^"\n]{1,64})"|(\d{9,13}(?:\.\d+)?))'
+)
+
+
 def _read_transcript_start_ts(transcript_path: str) -> float | None:
+    max_read_chars = 262_144
+    remaining = max_read_chars
+    chunks: list[str] = []
     try:
         with open(transcript_path, "r", encoding="utf-8", errors="replace") as fh:
             for _ in range(3):
-                line = fh.readline(8192)
+                if remaining <= 0:
+                    break
+                line = fh.readline(remaining)
                 if not line:
                     break
+                remaining -= len(line)
                 stripped = line.strip()
                 if not stripped:
                     continue
-                obj = json.loads(stripped)
+                chunks.append(stripped)
+                try:
+                    obj = json.loads(stripped)
+                except (json.JSONDecodeError, ValueError):
+                    continue
                 if not isinstance(obj, dict):
                     continue
                 for key in ("timestamp", "createTime", "createdAt", "ts", "time"):
                     parsed = _parse_iso_ts(obj.get(key))
                     if parsed is not None:
                         return parsed
-    except (OSError, json.JSONDecodeError, ValueError):
+    except OSError:
         return None
+
+    for chunk in chunks:
+        for match in _TS_FALLBACK_RE.finditer(chunk):
+            raw_val: Any = match.group(1)
+            if raw_val is None and match.group(2) is not None:
+                raw_val = float(match.group(2))
+            parsed = _parse_iso_ts(raw_val)
+            if parsed is not None:
+                return parsed
     return None
 
 

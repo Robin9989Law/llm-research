@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/skills-6_staged_skills-7c3aed?style=flat-square" alt="6 staged skills" />
     <img src="https://img.shields.io/badge/auditors-5_CLI_+_3_ops_scripts-ea580c?style=flat-square" alt="5 CLI + 3 ops scripts" />
     <img src="https://img.shields.io/badge/rules-7.5_KB_slim-0d9488?style=flat-square" alt="7.5 KB slim rules" />
-    <img src="https://img.shields.io/badge/tests-246_passed-15803d?style=flat-square" alt="246 passed" />
+    <img src="https://img.shields.io/badge/tests-249_passed-15803d?style=flat-square" alt="249 passed" />
   </p>
 
   <p>
@@ -124,7 +124,7 @@ flowchart LR
 - **科研专属规则与技能正文预算（[`rules/AGENTS.md`](rules/AGENTS.md)，`v0.14.0`）**：总规保持 `7,678 B`（`~7.5 KB`，相比早期 `9,829 B` 缩减 `21.9%`），完整保留立题六准则、实验五原则（含负向对称限域）、对抗审查八铁律（含 `>= 5–6` 互异方向失败前置反事实分诊、`[底座/任务]` 停卡切换区隔、串行单最优选后验重规划与完一方向无论成败兵分两路）、`reviews/` 只读隔离与省 Token 防空转硬规；`6` 份 `SKILL.md` 正文总计 `42,615 B`（累计较 `57,775 B` `-26.2%`：`multi-session` `9,416 B`、`redline` `8,318 B`、`novelty` `7,653 B`、`colab` `7,530 B`、`writing` `5,435 B`、`mock-review` `4,263 B`）。
 - **`PreToolUse` / `PreInvocation` 硬锁钩子（[`scripts/pretool_guardrails.py`](scripts/pretool_guardrails.py)）**：纯标准库、CWD 无关且 fail-open：① `schedule` 区分主控/盲审与 GPU 执行角色，禁用 `IsDaemon`/`< 20 分钟` cron 与 `< 1200s` `DurationSeconds` 高频抢卡/保活/轮询（仅放行 GPU `>= 20 分钟` 保活/`PRE_EVICTION_DRAIN` 与用户显式 `/schedule`）；② `run_command` 拦截 `ConversationService/DeleteConversation` 调用并提示改用 `UpdateConversation` 归档（放行只读 `grep`/`rg`/`git`/`pytest`）；③ `write_file`/`edit_file`/`apply_edits` 对覆写或非盲审新建 `reviews/*.md` 弹窗 `ask` 确认（放行 `*_response.md` 与盲审新报告）；④ `PreInvocation` 在 `< 1 ms` 内检测转录膨胀（`>= 400 KB`）或插件启动后升级并按会话一次性注入轮换提醒。
 - **P0 运维三件套（[`scripts/session_rotate.py`](scripts/session_rotate.py)、[`scripts/code_sha_gate.py`](scripts/code_sha_gate.py)、[`scripts/cu_ledger.py`](scripts/cu_ledger.py)）**：`session_rotate.py` 提供 `inspect`/`verify-ids`/`archive`/`anchor` 安全换窗与 UUID 核验；`code_sha_gate.py` 提供 `verify`（干净工作区＋`reviews/*.md` 签发 SHA 与 `HEAD` 对齐）与 `ast-scan`；`cu_ledger.py` 提供原子 `.research/cu_ledger.jsonl` 追加、`10 分钟` 空载 `IDLE_HOLD_STOPLOSS_ALERT` 与 `21.5h` `PRE_EVICTION_DRAIN` 汇总。
-- **全仓单测（15 个测试模块，246 项用例）**：
+- **全仓单测（15 个测试模块，249 项用例）**：
   ```bash
   env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 pytest -v
   ```

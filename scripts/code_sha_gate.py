@@ -22,29 +22,51 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_VERDICT_LINE_RE = re.compile(
-    r"(?:^|\n)\s*(?:[-*#>]+\s*)?(?:\*\*)?(?:Final\s+)?(?:Verdict|Gate|Decision|结论|裁决|门禁)(?:\*\*)?\s*[:：]\s*(.+)",
+_HEADER_VERDICT_RE = re.compile(
+    r"(?:^|\n)\s*(?:[-*#>`]+\s*)?\[GATE\s+AUDIT\s+VERDICT\]\s*[:：]?\s*(.+)",
     re.IGNORECASE,
 )
-_BLOCKING_VERDICT_RE = re.compile(r"\b(?:STOP\s*&\s*FIX|HOLD)\b", re.IGNORECASE)
+_VERDICT_LINE_RE = re.compile(
+    r"(?:^|\n)\s*(?:[-*#>]+\s*)?(?:\*\*)?(?:Final\s+|最终\s*)?(?:Verdict|Gate|Decision|结论|裁决|门禁)(?:\*\*)?\s*[:：](?:\*\*)?\s*(.+)",
+    re.IGNORECASE,
+)
+_BLOCKING_VERDICT_RE = re.compile(
+    r"\b(?:STOP\s*&\s*FIX|HOLD|BLOCKED|REVISE_PLAN)\b",
+    re.IGNORECASE,
+)
 _GO_VERDICT_RE = re.compile(
     r"\b(?:GO_PLAN|GO_SMOKE|GO_FULL|GO_CLOSEOUT|CONDITIONAL(?:\s*\([^)\n]+\))?|GO)\b"
 )
 _PROMINENT_VERDICT_RE = re.compile(
-    r"(?:\*\*|^#+\s+[^\n]*?\b)(STOP\s*&\s*FIX|HOLD|GO_FULL|GO_SMOKE|GO_PLAN|GO_CLOSEOUT|CONDITIONAL(?:\s*\([^)\n]+\))?|GO)\b",
+    r"(?:\*\*|^#+\s+[^\n]*?\b)(STOP\s*&\s*FIX|HOLD|BLOCKED|REVISE_PLAN|GO_FULL|GO_SMOKE|GO_PLAN|GO_CLOSEOUT|CONDITIONAL(?:\s*\([^)\n]+\))?|GO)\b",
     re.IGNORECASE | re.MULTILINE,
 )
 
-_LABELED_SHA_RE = re.compile(
-    r"(?:Pinned\s+Commit\s+SHA|Commit\s+SHA|签发\s*(?:Commit\s*)?SHA|目标\s*SHA|Commit|SHA)"
-    r"\s*[:：]\s*[`*]?\b([0-9a-fA-F]{7,40})\b",
+_BASE_SHA_LABEL_RE = re.compile(
+    r"^\s*(?:[-*#>]+\s*)?(?:\*\*|__)?(?:\b(?:Base|Prior|Original(?:\s+Base)?|Previous|Parent|Baseline|Old)\b|基线|原|旧)[^\n:：]{0,45}[:：]",
     re.IGNORECASE,
 )
+_TARGET_SHA_LABEL_RE = re.compile(
+    r"^\s*(?:[-*#>]+\s*)?(?:\*\*|__)?(?:"
+    r"(?:Target|Approved|Pinned|Reviewed|Signed)\s+(?:Commit\s+)?SHA(?:\s*/\s*Doc)?"
+    r"|签发\s*(?:Commit\s*)?SHA"
+    r"|目标\s*(?:Commit\s*)?SHA"
+    r"|审定\s*(?:Commit\s*)?SHA"
+    r")(?:\s*\([^)\n]{1,30}\))?(?:\*\*|__)?\s*[:：](?:\*\*|__)?\s*(.*)$",
+    re.IGNORECASE,
+)
+_GENERIC_SHA_LABEL_RE = re.compile(
+    r"^\s*(?:[-*#>]+\s*)?(?:\*\*|__)?(?:Commit\s+SHA|Commit|SHA)(?:\s*\([^)\n]{1,30}\))?(?:\*\*|__)?\s*[:：](?:\*\*|__)?\s*(.*)$",
+    re.IGNORECASE,
+)
+_SHA_VALUE_RE = re.compile(r"^[`*_]{0,4}\b([0-9a-fA-F]{7,40})\b[`*_]{0,4}")
 _FULL_SHA_RE = re.compile(r"\b([0-9a-fA-F]{40})\b")
 _BACKTICK_SHA_RE = re.compile(r"`([0-9a-fA-F]{7,12})`")
 
 _LOAD_CONTEXT_RE = re.compile(
-    r"ckpt|checkpoint|weight|state_dict|from_pretrained|torch\.load|safetensors|adapter|lora|mapper|load",
+    r"ckpt|checkpoint|model_weight|weights?\b|state_dict|load_state_dict|from_pretrained|"
+    r"torch\.load|load_ckpt|load_checkpoint|load_model|load_weights|load_adapter|"
+    r"safetensors|adapter|lora|peft|mapper",
     re.IGNORECASE,
 )
 _CKPT_NAME_RE = re.compile(r"ckpt|checkpoint|weight_path|weights_path|mapper_ckpt", re.IGNORECASE)
@@ -85,35 +107,92 @@ def find_latest_review_file(reviews_dir: Path) -> Path | None:
 
 def extract_verdict(text: str) -> tuple[str | None, bool]:
     """Extract (verdict_label, is_blocking) from review markdown text."""
+    def _norm_blocking(raw: str) -> str:
+        return re.sub(r"\s+", " ", raw.strip().upper())
+
+    header_go: str | None = None
+    for match in _HEADER_VERDICT_RE.finditer(text):
+        line = match.group(1).strip()
+        blk = _BLOCKING_VERDICT_RE.search(line)
+        if blk is not None:
+            return _norm_blocking(blk.group(0)), True
+        if header_go is None:
+            go_m = _GO_VERDICT_RE.search(line)
+            if go_m is not None:
+                header_go = go_m.group(0)
+    if header_go is not None:
+        for match in _VERDICT_LINE_RE.finditer(text):
+            blk = _BLOCKING_VERDICT_RE.search(match.group(1).strip())
+            if blk is not None:
+                return _norm_blocking(blk.group(0)), True
+        return header_go, False
+
+    first_go: str | None = None
     for match in _VERDICT_LINE_RE.finditer(text):
         line = match.group(1).strip()
-        if _BLOCKING_VERDICT_RE.search(line):
-            blk = _BLOCKING_VERDICT_RE.search(line)
-            assert blk is not None
-            return blk.group(0).upper().replace("  ", " "), True
-        go_m = _GO_VERDICT_RE.search(line)
-        if go_m:
-            return go_m.group(0), False
+        blk = _BLOCKING_VERDICT_RE.search(line)
+        if blk is not None:
+            return _norm_blocking(blk.group(0)), True
+        if first_go is None:
+            go_m = _GO_VERDICT_RE.search(line)
+            if go_m is not None:
+                first_go = go_m.group(0)
+    if first_go is not None:
+        return first_go, False
 
+    prominent_go: str | None = None
     for match in _PROMINENT_VERDICT_RE.finditer(text):
         token = match.group(1).strip()
         if _BLOCKING_VERDICT_RE.fullmatch(token):
-            return token.upper(), True
-        if _GO_VERDICT_RE.fullmatch(token):
-            return token, False
+            return _norm_blocking(token), True
+        if prominent_go is None and _GO_VERDICT_RE.fullmatch(token):
+            prominent_go = token
+    if prominent_go is not None:
+        return prominent_go, False
 
     return None, False
 
 
 def extract_signed_sha(text: str) -> str | None:
     """Extract the signed commit SHA (lowercased) from review markdown text."""
-    m = _LABELED_SHA_RE.search(text)
-    if m:
-        return m.group(1).lower()
-    m_full = _FULL_SHA_RE.search(text)
+    non_base_lines: list[str] = []
+    saw_target_label = False
+    target_sha: str | None = None
+    saw_generic_label = False
+    generic_sha: str | None = None
+
+    for line in text.splitlines():
+        if _BASE_SHA_LABEL_RE.match(line):
+            continue
+        non_base_lines.append(line)
+
+        m_target = _TARGET_SHA_LABEL_RE.match(line)
+        if m_target is not None:
+            saw_target_label = True
+            if target_sha is None:
+                m_val = _SHA_VALUE_RE.match(m_target.group(1).strip())
+                if m_val is not None:
+                    target_sha = m_val.group(1).lower()
+            continue
+
+        m_gen = _GENERIC_SHA_LABEL_RE.match(line)
+        if m_gen is not None:
+            saw_generic_label = True
+            if generic_sha is None:
+                m_val = _SHA_VALUE_RE.match(m_gen.group(1).strip())
+                if m_val is not None:
+                    generic_sha = m_val.group(1).lower()
+
+    if saw_target_label:
+        return target_sha
+    if saw_generic_label:
+        return generic_sha
+
+    non_base_text = "\n".join(non_base_lines)
+    m_full = _FULL_SHA_RE.search(non_base_text)
     if m_full:
         return m_full.group(1).lower()
-    m_bt = _BACKTICK_SHA_RE.search(text)
+    m_bt = _BACKTICK_SHA_RE.search(non_base_text)
     if m_bt:
         return m_bt.group(1).lower()
     return None
@@ -287,8 +366,19 @@ def _scan_python_file(py_path: Path) -> list[dict[str, Any]]:
     module_has_exist_check = _node_has_existence_check(tree)
     module_has_rate_guard = _node_has_rate_guard(tree)
 
+    def _walk_scope_nodes(root: ast.AST) -> list[ast.AST]:
+        nodes: list[ast.AST] = []
+        stack = list(ast.iter_child_nodes(root))
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            nodes.append(cur)
+            stack.extend(ast.iter_child_nodes(cur))
+        return nodes
+
     def _visit_fn_or_module(node: ast.AST, symbol: str, fn_has_rate_guard: bool) -> None:
-        for child in ast.walk(node):
+        for child in _walk_scope_nodes(node):
             # 1. Silent except on ckpt/weight/load operations
             if isinstance(child, ast.Try):
                 try_src = ast.unparse(child) if hasattr(ast, "unparse") else ""
@@ -339,7 +429,7 @@ def _scan_python_file(py_path: Path) -> list[dict[str, Any]]:
 
             # 3. Truncation skip inside loop without truncation-rate threshold guard
             if isinstance(child, (ast.For, ast.AsyncFor, ast.While)):
-                for inner in ast.walk(child):
+                for inner in _walk_scope_nodes(child):
                     if isinstance(inner, ast.If):
                         test_src = ast.unparse(inner.test) if hasattr(ast, "unparse") else ""
                         if _TRUNC_NAME_RE.search(test_src):
@@ -355,6 +445,9 @@ def _scan_python_file(py_path: Path) -> list[dict[str, Any]]:
                                         "message": "Loop silently skips truncated items via `continue` without checking truncation_rate threshold.",
                                     }
                                 )
+
+    # Scan top-level module statements (excluding FunctionDef/AsyncFunctionDef/ClassDef)
+    _visit_fn_or_module(tree, "<module>", module_has_rate_guard)
 
     # Scan function definitions for unchecked ckpt defaults + function-scoped checks
     for node in ast.walk(tree):

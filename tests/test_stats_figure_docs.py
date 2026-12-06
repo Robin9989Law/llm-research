@@ -309,8 +309,10 @@ def test_redline_audit_five_to_six_directional_exploration_gate():
     for token in (
         "5–6` 个互异方向性探索",
         "已实测互异方向探索计数 >= 5–6",
-        "< 5` 个方向严禁收工",
+        "< 5` 禁收工",
         "下一互异方向方案",
+        "./references/redlines_and_cli_guide.md",
+        "§5",
     ):
         assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
 
@@ -338,7 +340,9 @@ def test_redline_audit_sequential_single_best_and_f03_anti_gaming():
         "1` 个方向",
         "并发盲铺",
         "照旧清单连跑",
-        "同一维度内仅微调多组学习率或更换多个随机种子仅计 `1` 个方向",
+        "同维调参/换种子仅计 `1` 个方向",
+        "./references/redlines_and_cli_guide.md",
+        "§5",
     ):
         assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
 

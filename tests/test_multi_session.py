@@ -535,17 +535,18 @@ def test_builtin_probes_self_verification_and_cross_route_retrieval():
 
 
 def test_updated_skills_strict_line_body_bytes_and_description_budgets():
-    for path in (
-        SKILL_PATH,
-        COLAB_SKILL_PATH,
-        REDLINE_SKILL_PATH,
-        NOVELTY_SKILL_PATH,
-        WRITING_SKILL_PATH,
-        MOCK_REVIEW_SKILL_PATH,
-    ):
+    per_skill_body_caps = {
+        SKILL_PATH: 10500,
+        REDLINE_SKILL_PATH: 10000,
+        COLAB_SKILL_PATH: 9000,
+        NOVELTY_SKILL_PATH: 8500,
+        WRITING_SKILL_PATH: 8500,
+        MOCK_REVIEW_SKILL_PATH: 6500,
+    }
+    for path, cap in per_skill_body_caps.items():
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
-        assert len(lines) <= 180, f"{path.name} exceeded 180 lines: {len(lines)}"
+        assert len(lines) <= 100, f"{path.name} exceeded 100 lines: {len(lines)}"
 
         fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
         assert fm_match is not None, f"Missing frontmatter in {path}"
@@ -557,7 +558,8 @@ def test_updated_skills_strict_line_body_bytes_and_description_budgets():
         assert len(desc) <= 150, f"{path.name} description exceeded 150 chars: {len(desc)}"
 
         body_bytes = len(body.encode("utf-8"))
-        assert body_bytes <= 15000, f"{path.name} body exceeded 15000 B: {body_bytes}"
+        assert body_bytes <= 10800, f"{path.name} body exceeded 10800 B: {body_bytes}"
+        assert body_bytes <= cap, f"{path.name} body exceeded {cap} B: {body_bytes}"
 
 
 def test_token_saving_hard_rules_across_rules_skills_and_templates():
@@ -570,7 +572,7 @@ def test_token_saving_hard_rules_across_rules_skills_and_templates():
     assert len(RULES_PATH.read_bytes()) <= 10240
     fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
     assert fm_match is not None
-    assert len(fm_match.group(2).encode("utf-8")) <= 15000
+    assert len(fm_match.group(2).encode("utf-8")) <= 10500
 
     # 2. Authoritative universal rules in rules/AGENTS.md
     for token in (
@@ -638,10 +640,10 @@ def test_pre_registered_decision_tree_blind_spot_and_per_cell_gating():
     colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
     redline_text = REDLINE_SKILL_PATH.read_text(encoding="utf-8")
 
-    # 1. multi-session-research-ops/SKILL.md budget <= 13500 B and Pre-Registered Decision Tree + A/B/C + §3 hook
+    # 1. multi-session-research-ops/SKILL.md budget <= 10500 B and Pre-Registered Decision Tree + A/B/C + §3 hook
     fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
     assert fm_match is not None
-    assert len(fm_match.group(2).encode("utf-8")) <= 13500
+    assert len(fm_match.group(2).encode("utf-8")) <= 10500
 
     for token in (
         "主动前置分流决策树",
@@ -699,7 +701,7 @@ def test_multi_session_anti_overgeneralization_triage_and_fact_fields():
     # SKILL.md budgets & gates
     fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
     assert fm_match is not None
-    assert len(fm_match.group(2).encode("utf-8")) <= 13500
+    assert len(fm_match.group(2).encode("utf-8")) <= 10500
     for token in (
         "正负结论双向适用",
         "[实现/超参/规模]",
@@ -738,7 +740,7 @@ def test_five_to_six_directional_gate_and_f01_f02_closures():
     for token in (
         "[底座/任务]",
         "doc_headroom < 10 pp",
-        "方法论降级、方法论失败定性、全线冻结或换新题",
+        "方法论降级、方法论失败定性、全线冻结/换新题",
         "5–6` 个互异方向性探索失败",
         "< 5` 个方向",
         "窄设定局部观测",
@@ -746,8 +748,11 @@ def test_five_to_six_directional_gate_and_f01_f02_closures():
     ):
         assert token in tree_text, f"Missing '{token}' in Pre-Registered Decision Tree"
 
-    for token in ("[底座/任务]", "5–6` 个互异方向探索", "不可跳过"):
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
+    for token in ("[底座/任务]", "5–6` 个互异方向", "./references/gpu_idle_and_shared_cache.md", "rules/AGENTS.md"):
         assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+    for token in ("[底座/任务]", "5–6` 个互异方向探索", "不可跳过"):
+        assert token in gpu_cache_text, f"Missing '{token}' in {GPU_CACHE_PATH}"
 
     # F-02: handoff_templates (e) and (f) unified Chinese placeholders, STOP & FIX triage, original-doc verification & 5-6 directions
     sec_e = _extract_section(handoff_text, "(e)")
@@ -784,6 +789,9 @@ def test_sequential_single_best_route_and_posterior_replanning_across_ops():
     ):
         assert token in tree_text, f"Missing '{token}' in Pre-Registered Decision Tree"
 
+    gpu_cache_text = GPU_CACHE_PATH.read_text(encoding="utf-8")
+    for token in ("跨方向路线串行推进", "完一方向无论成败兵分两路", "./references/gpu_idle_and_shared_cache.md", "rules/AGENTS.md"):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
     for token in (
         "串行推进",
         "1` 条路线",
@@ -792,7 +800,7 @@ def test_sequential_single_best_route_and_posterior_replanning_across_ops():
         "照旧表跑满",
         "微调学习率/换种子仅计 `1` 个方向",
     ):
-        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+        assert token in gpu_cache_text, f"Missing '{token}' in {GPU_CACHE_PATH}"
 
     sec_e = _extract_section(handoff_text, "(e)")
     sec_f = _extract_section(handoff_text, "(f)")
@@ -827,13 +835,19 @@ def test_colab_f01_serial_vs_same_route_concurrency_and_two_pronged_ops():
         assert token in sec_2_cache, f"Missing F-01 boundary '{token}' in gpu_idle_and_shared_cache.md §2"
 
     for token in (
-        "同路线 CPU/GPU 异步叠跑与共享缓存串行快测",
+        "同路线 CPU/GPU 异步叠跑",
+        "跨方向路线串行推进",
+        "完一方向无论成败兵分两路",
+        "./references/gpu_idle_and_shared_cache.md",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+    for token in (
         "跨方向未验证候选路线必须串行推进",
-        "共享缓存只用于前后串行轮次",
+        "共享磁盘缓存只用于前后串行轮次",
         "已锁定单一当前路线内部",
         "每方向完结（无论成败）后验复盘必兵分两路",
     ):
-        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+        assert token in gpu_cache_text, f"Missing '{token}' in {GPU_CACHE_PATH}"
 
     # Two-pronged post-route planning in multi-session SKILL.md and handoff_templates (e)/(f)
     sec_tree = re.search(
@@ -842,7 +856,7 @@ def test_colab_f01_serial_vs_same_route_concurrency_and_two_pronged_ops():
         flags=re.DOTALL,
     )
     assert sec_tree is not None
-    for token in ("无论成败", "兵分两路", "深挖凝练最深刻有创新价值的科学问题", "开辟新互异试错方向"):
+    for token in ("无论成败", "兵分两路", "深挖科学问题", "开辟新互异试错方向"):
         assert token in sec_tree.group(0), f"Missing '{token}' in Pre-Registered Decision Tree"
 
     sec_e = _extract_section(handoff_text, "(e)")
@@ -860,11 +874,11 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
 
     # 1. Line, body byte, and fence budgets stay intact
     for path, max_body_bytes in (
-        (COLAB_SKILL_PATH, 15000),
-        (SKILL_PATH, 13500),
+        (COLAB_SKILL_PATH, 9000),
+        (SKILL_PATH, 10500),
     ):
         text = path.read_text(encoding="utf-8")
-        assert len(text.splitlines()) <= 180, path.name
+        assert len(text.splitlines()) <= 100, path.name
         fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
         assert fm_match is not None, path.name
         assert len(fm_match.group(2).encode("utf-8")) <= max_body_bytes, path.name
@@ -872,7 +886,7 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
     assert len(re.findall(r"```bash\n(.*?)\n```", handoff_text, flags=re.DOTALL)) == 3
     assert len(re.findall(r"```python\n(.*?)\n```", handoff_text, flags=re.DOTALL)) == 0
 
-    # 2. colab-gpu-experiment-ops/SKILL.md core execution rule
+    # 2. colab-gpu-experiment-ops/SKILL.md core execution rule + NIT-01 closure
     for token in (
         "任何一张 GPU 卡",
         "一抢到手",
@@ -881,10 +895,12 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
         "绝不干等空载被系统回收",
         "严禁触碰 Holdout",
         "N>32",
+        "仅限已敲定的已知底座模型",
+        "未敲定前仍按 `rules/AGENTS.md` 追问不猜填",
     ):
         assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
 
-    # 3. gpu_idle_and_shared_cache.md §1 top first-priority default action
+    # 3. gpu_idle_and_shared_cache.md §1 top first-priority default action + NIT-01 closure
     sec_1_cache = _extract_section(gpu_cache_text, "1.")
     first_priority_idx = sec_1_cache.find("第一顺位默认动作")
     baseline_item_idx = sec_1_cache.find("1. **允许的基础硬件热身与冻结基线**")
@@ -896,17 +912,19 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
         "不管后续运行指令或盲审签发是否已到",
         "第一时间就地预拉",
         "绝不干等空载被系统回收",
+        "仅限已敲定的已知底座模型",
+        "未敲定前仍按 `rules/AGENTS.md` 追问不猜填",
     ):
         assert token in sec_1_cache, f"Missing '{token}' in gpu_idle_and_shared_cache.md §1"
 
-    # 4. multi-session-research-ops/SKILL.md Step 3 & waiting rules
+    # 4. multi-session-research-ops/SKILL.md Step 3 concise pointer + NIT-01 closure
     sec_2_skill = _extract_section(skill_text, "2.")
     for token in (
         "Step 3 实验循环",
-        "一抢到手",
-        "不管后续指令或签发是否已到",
-        "第一时间就地预拉模型缓存",
-        "绝不干等空载被系统回收",
+        "../colab-gpu-experiment-ops/SKILL.md",
+        "预拉",
+        "仅限已敲定的已知底座模型",
+        "未敲定前按 `rules/AGENTS.md` 追问不猜填",
     ):
         assert token in sec_2_skill, f"Missing '{token}' in multi-session SKILL.md §2"
 

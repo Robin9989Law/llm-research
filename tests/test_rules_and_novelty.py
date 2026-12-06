@@ -260,13 +260,16 @@ def test_strong_negative_five_to_six_directional_exploration_gate():
     ):
         assert token in rule8, f"Missing '{token}' in rules/AGENTS.md item 8"
 
-    # Slice ### 2.1b and ## 第三步 in research-novelty-and-framing-audit/SKILL.md
+    # Slice ### 2.1b and ## 第三步 in research-novelty-and-framing-audit/SKILL.md (concise gate + SSOT pointers)
     m_21b = re.search(r"### 2\.1b.*?(?=### 2\.2|\Z)", novelty_skill, flags=re.DOTALL)
     m_step3 = re.search(r"## 第三步.*?(?=## 第四步|\Z)", novelty_skill, flags=re.DOTALL)
     assert m_21b is not None and m_step3 is not None
     for sec_name, sec in (("2.1b", m_21b.group(0)), ("第三步", m_step3.group(0))):
-        assert "5–6" in sec and "互异方向性探索失败" in sec, sec_name
-        assert "1–4 个方向" in sec and "否决整套方法论" in sec, sec_name
+        assert "5–6" in sec and "互异方向" in sec, sec_name
+        assert "1–4 个方向" in sec, sec_name
+        assert "rules/AGENTS.md" in sec and "experiment-redline-audit" in sec and "§5" in sec, sec_name
+    assert "否决整套方法论" in m_step3.group(0)
+    assert "天然壁垒 / 信息论死结" in m_21b.group(0)
 
 
 def test_sequential_single_best_route_posterior_replan_and_anti_gaming():
@@ -290,9 +293,9 @@ def test_sequential_single_best_route_posterior_replan_and_anti_gaming():
     m_step3 = re.search(r"## 第三步.*?(?=## 第四步|\Z)", novelty_skill, flags=re.DOTALL)
     assert m_21b is not None and m_step3 is not None
     for sec_name, sec in (("2.1b", m_21b.group(0)), ("第三步", m_step3.group(0))):
-        for token in ("串行推进", "1` 条路线", "后验动态重规划", "并行"):
+        for token in ("串行", "后验", "rules/AGENTS.md", "experiment-redline-audit"):
             assert token in sec, f"Missing '{token}' in novelty {sec_name}"
-    assert "微调学习率/换种子仅计 `1` 个方向" in m_21b.group(0)
+    assert "1` 条路线" in m_step3.group(0)
 
 
 def test_post_route_two_pronged_deep_dive_and_new_trial_across_rules_and_novelty():
@@ -316,5 +319,5 @@ def test_post_route_two_pronged_deep_dive_and_new_trial_across_rules_and_novelty
     m_step3 = re.search(r"## 第三步.*?(?=## 第四步|\Z)", novelty_skill, flags=re.DOTALL)
     assert m_21b is not None and m_step3 is not None
     for sec_name, sec in (("2.1b", m_21b.group(0)), ("第三步", m_step3.group(0))):
-        for token in ("无论成败", "兵分两路", "深挖科学问题", "开辟新试错路"):
+        for token in ("无论成败", "兵分两路", "rules/AGENTS.md", "experiment-redline-audit"):
             assert token in sec, f"Missing '{token}' in novelty {sec_name}"

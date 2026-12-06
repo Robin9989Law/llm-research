@@ -6,27 +6,27 @@ description: >-
 
 # Colab 显卡与实验执行操作手册
 
-本手册将 `LLM-research` 科研红线与多账号 Google Colab GPU 操作绑定为标准流水线。**严禁**在文档或技能中明文记录任何 API / HF / OAuth 密钥（凭据一律从环境变量或 `~/.cache/huggingface/token` 读取）。通用工作语言（30%/70% 大白话）、模型分级（`research`/`flash_lite`/`flash`）与一任务一弃、`~80k–100k` 换窗归档（`UpdateConversation` `"archived": true`，禁 `DeleteConversation`）、极简 `send_message` 及 `schedule` 禁轮询规则遵循 `rules/AGENTS.md`。
+本手册绑定 `LLM-research` 红线与多账号 Colab GPU 流水线，**严禁**明文记录密钥（从环境变量或 `~/.cache/huggingface/token` 读取）。工作语言（30%/70% 大白话）、模型分级（`research`/`flash_lite`/`flash`）与一任务一弃、`~80k–100k` 换窗归档（`UpdateConversation` `"archived": true`，禁 `DeleteConversation`）、极简 `send_message` 及 `schedule` 禁轮询见 `rules/AGENTS.md`。
 
-> 评审等待期防空转、共享缓存 `N<=32` 快测、CPU/GPU 异步叠跑、7 字段异常台账与 `scratch/` 7 项 GPU 交接清单细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；异常交接模板见 [handoff_templates.md](../multi-session-research-ops/references/handoff_templates.md) `(g)`。
+> 评审等待期防空转、共享缓存 `N<=32` 快测、CPU/GPU 异步叠跑、7 字段 `Anomaly Log` 与 `scratch/` 7 项交接细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；异常模板见 [handoff_templates.md](../multi-session-research-ops/references/handoff_templates.md) `(g)`。
 
 ## 1. 实验执行核心纪律
 
-> **开卡第一顺位铁律（不等指令、抢卡即预拉）**：**任何一张 GPU 卡（含主卡、接力卡、备用测试卡）一抢到手，不管后续运行指令或盲审签发是否已到，第一时间就地预拉当前项目所需模型权重、分词器与非 Holdout 公开底座缓存至本地磁盘，绝不干等空载被系统回收**（同时严禁触碰 Holdout 或在无签发时擅跑 `N>32` 正式任务；细则见 `./references/gpu_idle_and_shared_cache.md` §1）。
+> **开卡第一顺位铁律（不等指令、抢卡即预拉）**：**任何一张 GPU 卡（含主卡、接力卡、备用测试卡）一抢到手，不管后续运行指令或盲审签发是否已到，第一时间就地预拉当前已敲定已知底座模型权重、分词器与非 Holdout 公开缓存，绝不干等空载被系统回收**（**仅限已敲定的已知底座模型，未敲定前仍按 `rules/AGENTS.md` 追问不猜填**；严禁触碰 Holdout 或无签发跑 `N>32`；细则见 `./references/gpu_idle_and_shared_cache.md` §1）。
 
-1. **外部基线与源码双向核对**：复现或对比 SOTA 基线必须同时核对原论文与官方源码（锁精确 commit SHA），并与我方主方法严格隔离。
+1. **外部基线与源码双向核对**：复现 SOTA 必须核对原论文与官方源码（锁精确 commit SHA），与我方方法严格隔离。
 2. **主线优先 + 烟雾先行 + 模糊参数不猜填**：
-   - 优先跑完核心主线再跑扩展；正式跑卡前先跑 `0` 算力检查（`pytest`、`--dry-run-scan-only`）与 `--smoke-test`/`--smoke-n`（零泄露、零 `NaN/Inf`）；
-   - **模糊参数/超参不猜填，先追问确认**：关键参数（学习率、batch size、采样/温度、生成长度、种子、切分路径或卡型）有缺失或歧义时，先追问用户或预注册文档确认再上卡。
+   - 先主线后扩展；上卡前过 `0` 算力（`pytest`、`--dry-run-scan-only`）与 `--smoke-test`/`--smoke-n`（零泄露、零 `NaN/Inf`）；
+   - **模糊参数/超参不猜填，先追问确认**：关键参数（学习率、batch size、采样/温度、生成长度、种子、切分路径或卡型）缺失或有歧义时，先追问用户或预注册文档。
 3. **每次上卡必内置“失败即定位”全链路诊断探针（绝不做完一次再补探一次）**：
-   凡耗卡实验（含 Pilot/新方案）严禁裸跑黑盒，必须在同一次运行内自带约 `<= 1%–2%` 开销轻量探针并原子写入 `summary*.json`，一次性带回病因证据：
-   - **分段保真探针（严防泄露：仅用训练集拟合、在测试集只读评估）**：逐段定位“源端写入 → 隐槽位瓶颈 → 目标端读取”信息保留率；
-   - **退化坍塌与分项监控**：记录跨样本隐状态/输出**余弦相似度**、注意力**归一化熵**与峰值、有效答案词 vs 模板词分项损失、训测泛化差及安慰剂一致率；
-   - **接收端敏感度探针**：记录分配给迁移前缀的注意力占比及替换对照后的 **logits 偏移量**。
+   耗卡实验（含 Pilot/新方案）须同次运行自带 `<= 1%–2%` 开销轻量探针并原子写入 `summary*.json`：
+   - **分段保真探针（严防泄露：仅用训练集拟合、在测试集只读评估）**：逐段定位“源端写入 → 隐槽位瓶颈 → 目标端读取”保留率；
+   - **退化坍塌与分项监控**：记录隐状态/输出**余弦相似度**、注意力**归一化熵**与峰值、答案词 vs 模板词分项损失、训测差与安慰剂一致率；
+   - **接收端敏感度探针**：记录迁移前缀注意力占比与替换对照 **logits 偏移量**。
 4. **多臂消融与快筛执行“完一报一”门控（严禁同一超参无门控连跑）**：
-   多臂消融或快筛执行**“完一报一”逐格门控**：每跑完 1 格立即回传分项梯度范数比、表征塌缩指标（`cos`）、注意力占比、基线对比差与 `doc_headroom`；**未获主控门控确认前，禁止自动用同一超参连跑下一臂**（杜绝无门控连跑 `C1→C2→C3`）。一旦目标底座 `doc_headroom < 10 pp` 或出现严重梯度反伤/塌缩，**立即停表止损并转切高余量任务**（仅标 `[底座/任务]` 作用域；停卡切换后不可跳过 `experiment-redline-audit` 四维反事实分诊与 `>= 5–6` 个互异方向探索直接判方法论死刑或收工）。此外，**跨方向未验证候选路线必须串行推进**：每次只做当前最有把握的 `1` 条路线，做完拿到实证后再基于最新后验动态重规划下一路线（严禁并行铺开多路线浪费 CU 或机械照旧表跑满；同维微调学习率/换种子仅计 `1` 个方向）；**共享缓存只用于前后串行轮次复用公共底座/特征提取以省去重算，同卡并发与 CPU/GPU 异步叠跑仅限已锁定单一当前路线内部的配对基线对照、数据分片、`0.88 * VRAM` 缓存预热或已获批 `GO` 确认臂**。**每方向完结（无论成败）后验复盘必兵分两路**：一路盘点至今真实数据与结论、深挖凝练最有创新价值的科学问题深入探索，另一路开辟新互异试错方向（落卡仍串行只做最有把握的 `1` 条）。
+   严格执行**“完一报一”逐格门控**：每完 1 格立即回传梯度比、表征塌缩（`cos`）、注意力占比、基线差与 `doc_headroom`；**未获主控门控确认前，禁止自动用同一超参连跑下一臂**（杜绝无门控连跑 `C1→C2→C3`）。若底座 `doc_headroom < 10 pp` 或梯度反伤，**立即停表止损并转切高余量任务**（标 `[底座/任务]`）；跨方向路线串行推进、完一方向无论成败兵分两路（深挖科学问题 vs 开辟新试错方向）、同卡并发与同路线 CPU/GPU 异步叠跑边界，以及 `>= 5–6` 个互异方向分诊铁律见 `./references/gpu_idle_and_shared_cache.md` §2 与 `rules/AGENTS.md`。
 5. **盲审、`/goal` 自律与异常台账（Anomaly Log）**：
-   正式/主线及 `N>32` 大改须经独立干净会话盲审拿书面 `GO_SMOKE` / `GO_FULL` 后才可启动；`/goal` 长跑按队列推进并汇报 ETA 与 CU 速率，不擅开分支。遇 OOM、CUDA 报错、高截断、指纹失败或收到 `STOP & FIX` 时，按 `./references/gpu_idle_and_shared_cache.md` §3 及 `handoff_templates.md` `(g)` 记入 7 字段 `Anomaly Log` 并隔离标废（**严禁在 `STOP & FIX` 或作废目录 `--resume`**）。
+   正式及 `N>32` 须经独立盲审签 `GO_SMOKE` / `GO_FULL`；`/goal` 按队列报 ETA 与 CU。遇 OOM/CUDA/高截断/指纹失败/`STOP & FIX`，按 `./references/gpu_idle_and_shared_cache.md` §3 与 `handoff_templates.md` `(g)` 记入 7 字段 `Anomaly Log` 并隔离标废（**严禁在作废目录 `--resume`**）。
 
 ## 2. 多账号 Google Colab 状态隔离与 CLI 护栏
 
@@ -59,8 +59,8 @@ description: >-
 
 ## 4. 等待期防空转、共享缓存快测与 24h 防回收交接
 
-- **等待期防空转与共享缓存 `N<=32` 串行快测**：任何卡一抢到手须先按 §1 铁律不等后续指令第一时间就地预拉模型缓存（绝不干等空载被系统回收）；待审 `HOLD` 期间或闲置测试卡的隔离预计算（`raw_generations*.jsonl`、`input_fingerprint`、`FAISS` 索引、独立冻结 SHA 目录 `0.88 * VRAM` 探针、`N<=32` 串行单最优选快测及已锁定单一路线内部 CPU/GPU 异步叠跑），严格遵循 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md)；**严禁碰 Holdout**，探索期具体数值严禁入冻结正文，扩跑 `N>32` 或正式结论必先签 `GO_SMOKE`/`GO_FULL`。
-- **25 分钟保活与 VM 计时（`schedule` 唯一用途）**：接管/新开运行时立即读 `/proc/uptime`（或 `uptime -s`）记录真实 `vm_uptime_h`（禁按 `PID` 时长误判），建 `*/25 * * * *` `IsDaemon=true` 轻量探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` + 检查日志/进程/`vm_uptime_h`），完成后 `manage_task(Action="kill")` 停护。遵守 `rules/AGENTS.md`，等待回传严禁设 `schedule` 轮询闹钟。
-- **单格/单元完即全量拉回铁律（严禁攒多格再拉）**：任意独立单元完成（`summary*.json` 落盘或退出码 `0`），必须在**当次 `*/25` 巡检内**立即把 `summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、诊断日志及可复用 `ckpt_lora_*` / `*.pt` 全量拉回本地双备份并核验非空。
-- **22 小时强制预撤离（`PRE_EVICTION_DRAIN`）**：每次 `*/25` 巡检核对 `vm_uptime_h`：一旦 **`vm_uptime_h >= 21.5h` 启动撤离（`22.0h` 硬死线）**，立即把增量 `.jsonl` 断点、`summary*.json`、日志、`*.pt`/`ckpt_lora_*` 与 `/tmp/*_sync.tar.gz` 拉回本地；估算无法在 `23.0h` 前完结则主动优雅停跑切新卡 `--resume`，严禁硬赌到 `23h+` 遭静默 `pruned`。
-- **无损换窗交接**：遵循 `rules/AGENTS.md`（主窗达 `~80k–100k` 即在 `scratch/` 写清完整交接单——含在线显卡、`vm_uptime_h`、账号 CLI 参数、CU 余额、本地备份路径、精简任务队列与停跑清单 7 项要素，细则见 [references/gpu_idle_and_shared_cache.md](./references/gpu_idle_and_shared_cache.md) §4，并 `CreateConversation` `"model": "gemini-4-hydrogen-high"`），待新会话 `RUN_STATE_RUNNING` 且新保活生效后，停旧定时任务并立即调用 `UpdateConversation` 设 `"archived": true` 归档对应老会话（禁 `DeleteConversation`）。
+- **等待期防空转与共享缓存 `N<=32` 串行快测**：开卡先按 §1 铁律预拉；待审 `HOLD` 隔离预计算（`raw_generations`、`input_fingerprint`、`FAISS`、冻结 SHA 探针）及 `N<=32` 串行单最优选快测与同路线 CPU/GPU 异步叠跑细则见 `./references/gpu_idle_and_shared_cache.md`；**严禁碰 Holdout**，探索期具体数值严禁入冻结正文，`N>32` 必先签 `GO_SMOKE` / `GO_FULL`。
+- **25 分钟保活与 VM 计时（`schedule` 唯一用途）**：接管立即读 `/proc/uptime`（或 `uptime -s`）记 `vm_uptime_h`（禁按 `PID` 误判），建 `*/25 * * * *` `IsDaemon=true` 探针（`nvidia-smi` + `torch.randn(512, 512, device="cuda", dtype=torch.bfloat16)` + 检查日志/进程/`vm_uptime_h`），完成后 `manage_task(Action="kill")`。等待回传禁设 `schedule` 轮询。
+- **单格/单元完即全量拉回铁律（严禁攒多格再拉）**：独立单元完成（`summary*.json` 或退出码 `0`），必须在**当次 `*/25` 巡检内**立即把 `summary*.json`、`per_item*.jsonl`、`raw_generations*.jsonl`、日志及 `ckpt_lora_*` / `*.pt` 全量拉回本地双备份并核验非空。
+- **22 小时强制预撤离（`PRE_EVICTION_DRAIN`）**：每次 `*/25` 核对 `vm_uptime_h`：一旦 **`vm_uptime_h >= 21.5h` 启动撤离（`22.0h` 硬死线）**，立即拉回增量 `.jsonl`、`summary*.json`、日志、`*.pt`/`ckpt_lora_*` 与 `/tmp/*_sync.tar.gz`；无法在 `23.0h` 前完结则优雅停跑切新卡 `--resume`，禁赌到 `23h+` 遭 `pruned`。
+- **无损换窗交接**：主窗达 `~80k–100k` 即在 `scratch/` 写齐交接单 7 要素（细则见 `./references/gpu_idle_and_shared_cache.md` §4，含在线显卡/`vm_uptime_h`/CLI 参数/CU/备份/队列/停跑清单），`CreateConversation` `"model": "gemini-4-hydrogen-high"` 接管并保活后，停旧任务并 `UpdateConversation` 设 `"archived": true` 归档对应老会话（禁 `DeleteConversation`）。

@@ -267,3 +267,29 @@ def test_strong_negative_five_to_six_directional_exploration_gate():
     for sec_name, sec in (("2.1b", m_21b.group(0)), ("第三步", m_step3.group(0))):
         assert "5–6" in sec and "互异方向性探索失败" in sec, sec_name
         assert "1–4 个方向" in sec and "否决整套方法论" in sec, sec_name
+
+
+def test_sequential_single_best_route_posterior_replan_and_anti_gaming():
+    global_rule = _read(GLOBAL_RULE_PATH)
+    rules_text = _read(RULES_PATH)
+    novelty_skill = _read(NOVELTY_SKILL_PATH)
+
+    m_global = re.search(r"7\.\s+\*\*.*$", global_rule, flags=re.MULTILINE | re.DOTALL)
+    assert m_global is not None
+    global_item7 = m_global.group(0)
+    for token in ("串行单最优选", "后验重规划", "1` 个方向", "并发盲铺", "照旧表硬跑"):
+        assert token in global_item7, f"Missing '{token}' in global rule item 7"
+
+    m_rule8 = re.search(r"8\.\s+\*\*.*?(?=\n- |\Z)", rules_text, flags=re.MULTILINE | re.DOTALL)
+    assert m_rule8 is not None
+    rule8 = m_rule8.group(0)
+    for token in ("串行单最优选", "后验动态重规划", "1` 条路线", "并行盲铺", "照旧表跑满"):
+        assert token in rule8, f"Missing '{token}' in rules/AGENTS.md item 8"
+
+    m_21b = re.search(r"### 2\.1b.*?(?=### 2\.2|\Z)", novelty_skill, flags=re.DOTALL)
+    m_step3 = re.search(r"## 第三步.*?(?=## 第四步|\Z)", novelty_skill, flags=re.DOTALL)
+    assert m_21b is not None and m_step3 is not None
+    for sec_name, sec in (("2.1b", m_21b.group(0)), ("第三步", m_step3.group(0))):
+        for token in ("串行推进", "1` 条路线", "后验动态重规划", "并行"):
+            assert token in sec, f"Missing '{token}' in novelty {sec_name}"
+    assert "微调学习率/换种子仅计 `1` 个方向" in m_21b.group(0)

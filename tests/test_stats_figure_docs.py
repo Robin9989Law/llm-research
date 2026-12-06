@@ -326,3 +326,33 @@ def test_redline_audit_five_to_six_directional_exploration_gate():
         "窄设定局部观测",
     ):
         assert token in sec_5_text, f"Missing '{token}' in redlines_and_cli_guide.md §5"
+
+
+def test_redline_audit_sequential_single_best_and_f03_anti_gaming():
+    redline_skill = REDLINE_SKILL.read_text(encoding="utf-8")
+    redlines_cli = REDLINES_CLI_DOC.read_text(encoding="utf-8")
+
+    for token in (
+        "串行单最优选",
+        "后验动态重规划",
+        "1` 个方向",
+        "并发盲铺",
+        "照旧清单连跑",
+        "同一维度内仅微调多组学习率或更换多个随机种子仅计 `1` 个方向",
+    ):
+        assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
+
+    sec_5 = re.search(r"## 5\. 阴性结果四维反事实分诊检查表.*$", redlines_cli, flags=re.DOTALL)
+    assert sec_5 is not None
+    sec_5_text = sec_5.group(0)
+    for token in (
+        "串行单最优选",
+        "后验动态重规划",
+        "1` 个方向",
+        "并发盲铺",
+        "照旧清单连跑",
+        "同一维度内仅微调多组学习率或更换多个随机种子仅计 `1` 个方向",
+        "同维调学习率/换种子合并计 1 行",
+        "单最优互异方向",
+    ):
+        assert token in sec_5_text, f"Missing '{token}' in redlines_and_cli_guide.md §5"

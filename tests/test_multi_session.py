@@ -760,3 +760,43 @@ def test_five_to_six_directional_gate_and_f01_f02_closures():
         assert "<scoped_facts_with_exact_metrics>" not in sec, sec_name
     assert "STOP & FIX` 若涉及冻结/降级/换题" in sec_e
     assert "[底座/任务]" in sec_e
+
+
+def test_sequential_single_best_route_and_posterior_replanning_across_ops():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    colab_text = COLAB_SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    sec_tree = re.search(
+        r"### 主动前置分流决策树.*?(?=## 3\.|\Z)",
+        skill_text,
+        flags=re.DOTALL,
+    )
+    assert sec_tree is not None
+    tree_text = sec_tree.group(0)
+    for token in (
+        "串行推进",
+        "1` 条路线",
+        "后验动态重规划",
+        "并行铺多路线",
+        "照旧表硬跑",
+        "调学习率/换种子仅计 `1` 个方向",
+    ):
+        assert token in tree_text, f"Missing '{token}' in Pre-Registered Decision Tree"
+
+    for token in (
+        "串行推进",
+        "1` 条路线",
+        "后验动态重规划",
+        "并行铺开多路线",
+        "照旧表跑满",
+        "微调学习率/换种子仅计 `1` 个方向",
+    ):
+        assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+    sec_e = _extract_section(handoff_text, "(e)")
+    sec_f = _extract_section(handoff_text, "(f)")
+    for sec_name, sec in (("(e)", sec_e), ("(f)", sec_f)):
+        assert "同维调学习率/换种子仅计 1 个方向" in sec, sec_name
+        assert "1 条路线" in sec, sec_name
+        assert "后验动态重规划" in sec, sec_name

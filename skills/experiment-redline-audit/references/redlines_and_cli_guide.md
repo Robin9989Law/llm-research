@@ -53,6 +53,10 @@
 - `null-check`：平衡 Rademacher 符号翻转蒙特卡洛 + 精确 Clopper-Pearson 上置信区间（`--input` 或 `--diffs`、`--draws`、`--min-draws`、`--max-fpr`、`--seed`）。
 - `cluster-bootstrap`：`python3 skills/experiment-redline-audit/scripts/audit_stats.py cluster-bootstrap --input <JSONL> --treatment <ARM> --control <ARM> --expected-arms <LIST> [--non-inferiority-margin <M>]`（按 `item_id` 重采样，Phipson–Smyth (2010) p 值 `(k + 1) / (n_boot + 1)`，缺臂或题集不齐报 `INCOMPLETE_MISSING_ARMS` 退出码 `2`）。
 
+### 3.1b 上卡代码 SHA 签发核验与 AST 静检（`scripts/code_sha_gate.py`）
+- `verify`：`python3 scripts/code_sha_gate.py verify --repo <REPO> [--review-file PATH | --reviews-dir PATH] [--allow-dirty] --json`——默认禁止 dirty 工作区上卡，提取最新 `reviews/*.md`（排除 `*_response.md`）中的裁决（若为 `STOP & FIX` / `HOLD` 直接拦截）及签发 SHA，校验与 `git rev-parse HEAD` 前缀严格匹配（不符报 `CODE_SHA_MISMATCH` 退出码 `1`）。
+- `ast-scan`：`python3 scripts/code_sha_gate.py ast-scan --path <PY_OR_DIR> --json`——静态扫描 `except ...: pass` 静默吞掉 `ckpt`/权重加载异常、未检查文件存在性的 `ckpt` 默认参数/`argparse` 选项，以及循环跳过 `truncated` 样本却无截断率阈值阻断等工程假阴性隐患。
+
 ### 3.2 成稿与产出收口（`skills/experiment-redline-audit/scripts/audit_paper.py`）
 显式加 `--json` 返回有限值 `allow_nan=False` JSON；退出码：`0` 通过或仅警告，`1` 违规或 `--strict` 下有警告（`bib-check`、`svg-layout-check`、`pdf-text-check`、`fig-lint`、`consistency-sweep` 支持 `--strict`，`tex-sync` 用 `--strict-table-numbers`），`2` 为输入或网络错误：
 

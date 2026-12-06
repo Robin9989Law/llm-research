@@ -24,6 +24,14 @@
 4. **“先新后旧”平滑移交保活与强制归档**：**必须先等新 GPU 会话确认接管运行态并重建 `*/25` 守护任务回执后**，主控才通知旧会话收尾、停旧定时任务并立即调用 `UpdateConversation`（`"archived": true`）归档全部退役老会话，严防真空或双控抢卡。
 5. **回传接管结果**：用“三成关键数据＋七成大白话”汇报新三会话 ID、显卡与门禁状态及已 `UpdateConversation`（`"archived": true`）归档的旧会话 ID。
 
+### 自动化换窗与 `send_message <= 800 B` 锚点工具（`scripts/session_rotate.py`）
+
+推荐直接用零依赖 CLI `python3 scripts/session_rotate.py` 替代手拼长命令与手抄 UUID：
+- **盘点膨胀与插件版本过期（`inspect`）**：`python3 scripts/session_rotate.py inspect --transcript-warn-bytes 350000 --json`（调 `ListConversations(includeArchived=False)` + `GetConversation`，输出活跃会话 `id`、`title`、`runState`、`transcript_bytes`、`installed_version` 比对及 `needs_rotation` 列表）。
+- **防 UUID 拼错门禁（`verify-ids`）**：`python3 scripts/session_rotate.py verify-ids --ids <ID1> <ID2> --json`（校验目标 UUID 在 `ListConversations` 中真实存在，防 `e664 -> e64a` 错写，缺失即非零退出）。
+- **安全空闲归档（`archive`）**：`python3 scripts/session_rotate.py archive --ids <OLD_ID1> --json`（先 `GetConversation` 校验 `RUN_STATE_IDLE`，非空闲拒绝除非显式 `--force`；保留原 `annotations.title` 调 `UpdateConversation` 设 `archived: true` 并二次回查确认；**严禁调用 `DeleteConversation`**）。
+- **紧凑锚点与 `send_message <= 800 B` 规则**：`python3 scripts/session_rotate.py anchor --repo <REPO> --max-bytes 800 --json` 提取 `HEAD SHA`、`git status --short`、最新 `reviews/*.md` 与 `.research/` 状态文件；跨会话 `send_message` 交接载荷应控制在 **`<= 800 B`** 紧凑锚点内，严禁粘贴千字长文或原始日志。
+
 ## 2. 六步闭环科研流转操作细则（Step 1–6）
 
 1. **Step 1 — 立题验证（主控说想法 → 评审按方法论核验）**：

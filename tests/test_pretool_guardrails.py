@@ -99,8 +99,6 @@ def test_schedule_negation_blocks_user_allowlist(
 @pytest.mark.parametrize(
     ("args", "last_user_input"),
     [
-        # IsDaemon=True always allowed
-        ({"IsDaemon": True, "CronExpression": "*/2 * * * *", "Prompt": "daemon poll"}, ""),
         # User explicitly asked for /schedule or alarm (including Chinese adjacency)
         (
             {"DurationSeconds": 60, "Prompt": "check subagent progress"},
@@ -114,19 +112,22 @@ def test_schedule_negation_blocks_user_allowlist(
             {"DurationSeconds": 120, "Prompt": "提醒子智能体进度"},
             "帮我设个闹钟，两分钟后提醒我",
         ),
-        # GPU / Colab keepalive patterns
+        # GPU / Colab keepalive crons >= 20 min only (GPU Runner or unknown role)
+        ({"CronExpression": "*/20 * * * *", "Prompt": "GPU 保活巡检"}, ""),
         ({"CronExpression": "*/25 * * * *", "Prompt": "检查远端会话"}, ""),
-        ({"DurationSeconds": 300, "Prompt": "Colab keepalive check"}, ""),
-        ({"DurationSeconds": 300, "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN"}, ""),
-        ({"CronExpression": "*/5 * * * *", "Prompt": "防掉线 防回收 uptime nvidia-smi"}, ""),
-        ({"DurationSeconds": 180, "Prompt": "抢卡 eviction 监控"}, ""),
-        # Unrelated timer / direct user reminder (not polling an agent/session)
+        ({"IsDaemon": True, "CronExpression": "*/25 * * * *", "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN"}, ""),
+        ({"CronExpression": "*/30 * * * *", "Prompt": "PRE_EVICTION_DRAIN check"}, ""),
+        ({"CronExpression": "*/45 * * * *", "Prompt": "Colab keepalive check"}, ""),
+        ({"CronExpression": "*/60 * * * *", "Prompt": "GPU 保活"}, ""),
+        ({"CronExpression": "25 * * * *", "Prompt": "GPU 保活巡检"}, ""),
+        ({"CronExpression": "0,30 * * * *", "Prompt": "PRE_EVICTION_DRAIN"}, ""),
+        # Unrelated timer / direct user reminder (not polling an agent/session/GPU)
         ({"DurationSeconds": 600, "Prompt": "10分钟后提醒我看一下实验进度"}, ""),
         ({"DurationSeconds": 300, "Prompt": "提醒用户喝水休息"}, ""),
         ({"CronExpression": "0 9 * * *", "Prompt": "每日早报汇总"}, ""),
     ],
 )
-def test_schedule_allows_keepalive_daemon_user_and_unrelated(
+def test_schedule_allows_keepalive_cron_ge20_user_and_unrelated(
     args: dict[str, Any], last_user_input: str
 ):
     res = pretool_guardrails.evaluate_hook(
@@ -136,6 +137,95 @@ def test_schedule_allows_keepalive_daemon_user_and_unrelated(
         }
     )
     assert res == {"decision": "allow"}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        # CrossModel bypasses: IsDaemon=True with <20m cron or polling
+        {"IsDaemon": True, "CronExpression": "*/2 * * * *", "Prompt": "daemon poll"},
+        {"IsDaemon": True, "CronExpression": "*/5 * * * *", "Prompt": "REMOTE_GPU_TOKEN_AND_EVICTION_GUARD 抢卡保活"},
+        {"IsDaemon": True, "CronExpression": "* * * * *", "Prompt": "GPU keepalive"},
+        {"CronExpression": "*/5 * * * *", "Prompt": "防掉线 防回收 uptime nvidia-smi"},
+        {"CronExpression": "*/15 * * * *", "Prompt": "GPU keepalive PRE_EVICTION_DRAIN"},
+        {"CronExpression": "0,10,20,30,40,50 * * * *", "Prompt": "抢卡探测"},
+        # High-frequency DurationSeconds (<1200s) keepalive/eviction/token/grab/countdown
+        {"DurationSeconds": 150, "Prompt": "REMOTE_GPU_TOKEN_AND_EVICTION_GUARD 等待保活"},
+        {"DurationSeconds": 150, "Prompt": "倒计时 150s 后再探测抢卡"},
+        {"DurationSeconds": 300, "Prompt": "Colab keepalive check"},
+        {"DurationSeconds": 300, "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN"},
+        {"DurationSeconds": 180, "Prompt": "抢卡 eviction 监控"},
+    ],
+)
+def test_schedule_denies_high_freq_daemon_and_duration_bypasses(args: dict[str, Any]):
+    res = pretool_guardrails.evaluate_hook(
+        {"toolCall": {"name": "schedule", "args": args}}
+    )
+    assert res["decision"] == "deny"
+    assert "*/25" in res["reason"] or "自动唤醒" in res["reason"]
+
+
+def test_schedule_denies_coordinator_and_reviewer_self_timers(tmp_path: Path):
+    coord_tx = tmp_path / "coord.jsonl"
+    coord_tx.write_text(
+        '{"role":"system","text":"You are the Coordinator Hub (主控会话)"}\n',
+        encoding="utf-8",
+    )
+    rev_tx = tmp_path / "rev.jsonl"
+    rev_tx.write_text(
+        '{"role":"system","text":"You are the Independent Blind Reviewer (评审会话)"}\n',
+        encoding="utf-8",
+    )
+    gpu_tx = tmp_path / "gpu.jsonl"
+    gpu_tx.write_text(
+        '{"role":"system","text":"You are the Remote GPU Experiment Runner (实验会话). Coordinator conversation ID: c1"}\n',
+        encoding="utf-8",
+    )
+
+    for tx in (coord_tx, rev_tx):
+        for args in (
+            {"IsDaemon": True, "CronExpression": "*/25 * * * *", "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN"},
+            {"DurationSeconds": 150, "Prompt": "倒计时等待进度"},
+            {"DurationSeconds": 300, "Prompt": "REMOTE_GPU_TOKEN_AND_EVICTION_GUARD 抢卡"},
+            {"DurationSeconds": 600, "Prompt": "10分钟后提醒我看一下实验进度"},
+        ):
+            res = pretool_guardrails.evaluate_hook(
+                {
+                    "transcriptPath": str(tx),
+                    "toolCall": {"name": "schedule", "args": args},
+                }
+            )
+            assert res["decision"] == "deny"
+
+    # GPU Runner IS allowed >=20m GPU keepalive cron, but denied 150s DurationSeconds
+    assert (
+        pretool_guardrails.evaluate_hook(
+            {
+                "transcriptPath": str(gpu_tx),
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {
+                        "IsDaemon": True,
+                        "CronExpression": "*/25 * * * *",
+                        "Prompt": "GPU 保活巡检 PRE_EVICTION_DRAIN",
+                    },
+                },
+            }
+        )
+        == {"decision": "allow"}
+    )
+    assert (
+        pretool_guardrails.evaluate_hook(
+            {
+                "transcriptPath": str(gpu_tx),
+                "toolCall": {
+                    "name": "schedule",
+                    "args": {"DurationSeconds": 150, "Prompt": "REMOTE_GPU_TOKEN_AND_EVICTION_GUARD"},
+                },
+            }
+        )["decision"]
+        == "deny"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -655,3 +745,155 @@ def test_evaluate_hook_performance_budget():
         assert pretool_guardrails.evaluate_hook(sample)["decision"] == "deny"
     elapsed_ms = (time.perf_counter() - t0) * 1000.0 / 100.0
     assert elapsed_ms < 5.0
+
+
+# ---------------------------------------------------------------------------
+# 5. PreInvocation context bloat & stale-plugin-version one-time alerts
+# ---------------------------------------------------------------------------
+
+
+def test_pre_invocation_bloat_and_upgrade_one_time_dedup_and_perf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    plugin_root = tmp_path / "plugin"
+    plugin_root.mkdir()
+    (plugin_root / "plugin.json").write_text('{"name":"llm-research","version":"0.14.0"}', encoding="utf-8")
+    (plugin_root / ".install-meta.json").write_text(
+        json.dumps(
+            {
+                "installed_version": "0.14.0",
+                "installed_at": "2026-12-06T08:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mark_dir = tmp_path / "marks"
+    tx = tmp_path / "tx.jsonl"
+    # Session started AFTER install_at and small size -> quiet {}
+    tx.write_text('{"timestamp":"2026-12-06T09:00:00Z","text":"hi"}\n', encoding="utf-8")
+    monkeypatch.setenv("LLM_RESEARCH_ROTATE_BYTES", "1024")
+
+    payload = {
+        "hookEventName": "PreInvocation",
+        "conversationId": "conv-123",
+        "transcriptPath": str(tx),
+    }
+    res_ok = pretool_guardrails.evaluate_pre_invocation(
+        payload, plugin_root=plugin_root, state_dir=mark_dir
+    )
+    assert res_ok == {}
+
+    # Trigger bloat (>= 1024 B) -> fires ONCE, second invocation is {}
+    tx.write_text(
+        '{"timestamp":"2026-12-06T09:00:00Z","text":"' + ("x" * 1200) + '"}\n',
+        encoding="utf-8",
+    )
+    res_bloat_1 = pretool_guardrails.evaluate_pre_invocation(
+        payload, plugin_root=plugin_root, state_dir=mark_dir
+    )
+    assert "injectSteps" in res_bloat_1
+    msg1 = res_bloat_1["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "session_rotate.py" in msg1
+    assert "1,024" in msg1
+
+    res_bloat_2 = pretool_guardrails.evaluate_pre_invocation(
+        payload, plugin_root=plugin_root, state_dir=mark_dir
+    )
+    assert res_bloat_2 == {}
+
+    # Trigger plugin upgrade AFTER session start -> fires ONCE for conv-123, then {}
+    (plugin_root / ".install-meta.json").write_text(
+        json.dumps(
+            {
+                "installed_version": "0.14.0",
+                "installed_at": "2026-12-06T10:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_up_1 = pretool_guardrails.evaluate_pre_invocation(
+        payload, plugin_root=plugin_root, state_dir=mark_dir
+    )
+    assert "injectSteps" in res_up_1
+    msg_up = res_up_1["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "v0.14.0" in msg_up
+    assert "session_rotate.py" in msg_up
+
+    res_up_2 = pretool_guardrails.evaluate_pre_invocation(
+        payload, plugin_root=plugin_root, state_dir=mark_dir
+    )
+    assert res_up_2 == {}
+
+    # Sub-millisecond budget check
+    t0 = time.perf_counter()
+    for _ in range(50):
+        assert (
+            pretool_guardrails.evaluate_pre_invocation(
+                payload, plugin_root=plugin_root, state_dir=mark_dir
+            )
+            == {}
+        )
+    avg_ms = (time.perf_counter() - t0) * 1000.0 / 50.0
+    assert avg_ms < 2.0
+
+
+def test_hooks_json_pre_invocation_cwd_independent_and_fail_open(tmp_path: Path):
+    hooks = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
+    pre_inv = hooks["llm-research-redline-guardrails"]["PreInvocation"]
+    assert isinstance(pre_inv, list) and len(pre_inv) == 1
+    cmd = pre_inv[0]["command"]
+
+    # Missing plugin -> fail open to {}
+    env_missing = os.environ.copy()
+    env_missing.pop("PLUGIN_ROOT", None)
+    env_missing.pop("AGY_PLUGIN_ROOT", None)
+    env_missing["GEMINI_HOME"] = str(tmp_path / "empty_gem")
+    env_missing["HOME"] = str(tmp_path / "empty_home")
+    res_missing = subprocess.run(
+        cmd,
+        shell=True,
+        cwd="/tmp",
+        env=env_missing,
+        input="{broken json",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(res_missing.stdout) == {}
+
+    # Valid plugin via GEMINI_HOME + bloated transcript -> emits injectSteps once
+    gem = tmp_path / "gem_ok"
+    link = gem / "config" / "plugins" / "llm-research"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(REPO_ROOT)
+
+    tx = tmp_path / "big_tx.jsonl"
+    tx.write_text('{"timestamp":"2026-12-06T09:00:00Z","text":"' + ("a" * 2048) + '"}\n', encoding="utf-8")
+
+    env_ok = os.environ.copy()
+    env_ok.pop("PLUGIN_ROOT", None)
+    env_ok.pop("AGY_PLUGIN_ROOT", None)
+    env_ok["GEMINI_HOME"] = str(gem)
+    env_ok["LLM_RESEARCH_ROTATE_BYTES"] = "512"
+    env_ok["LLM_RESEARCH_GUARD_STATE_DIR"] = str(tmp_path / "state")
+
+    res_ok = subprocess.run(
+        cmd,
+        shell=True,
+        cwd="/tmp",
+        env=env_ok,
+        input=json.dumps(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "conv-hook-test",
+                "transcriptPath": str(tx),
+            }
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(res_ok.stdout)
+    assert "injectSteps" in out
+    assert "session_rotate.py" in out["injectSteps"][0]["systemMessage"]["systemMessage"]

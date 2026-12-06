@@ -66,3 +66,15 @@
 5. **本地备份路径**：已完成单元及增量断点拉回本地的双备份绝对路径（含已核验非空的文件清单）；
 6. **精简任务队列**：待跑/续跑任务列表、对应 `--resume` 命令与隔离目标输出目录（排除已污染/作废目录）；
 7. **停跑清单**：已释放或必须立即 `stop` 止损的临时兜底卡（如 `40GB A100`）及待停旧 `*/25` 守护任务 ID。
+
+## 5. CU 追加账本与 `10 分钟` 纯空载 `HOLD` 止损（`scripts/cu_ledger.py`）
+
+严禁在对话或交接期反复重写 40 KB Markdown 宽表；改用纯标准库 CLI `python3 scripts/cu_ledger.py` 原子追加紧凑 JSONL（默认 `.research/cu_ledger.jsonl`）：
+
+- **记录状态（`append`）**：
+  `python3 scripts/cu_ledger.py append --account <acct> --gpu <G4|A100|H100> --status <running|idle|hold|reclaimed|stopped|grab_failed_503> --task <name> --cu-delta <val> --cu-remaining <val> --vm-uptime-h <h> --commit-sha <sha> --note "<brief>" --json`
+- **汇总与风控告警（`summary`）**：
+  `python3 scripts/cu_ledger.py summary --ledger .research/cu_ledger.jsonl --render-md --json`
+  - 自动统计总消耗 CU、各账号 `grab_failed_503` 次数；
+  - **连续 `10 分钟` 纯空载 `HOLD` 止损**：若某卡连续处于 `idle` / `hold` 超过 `10 分钟` 且无合理预拉/预计算任务，立即触发 `IDLE_HOLD_STOPLOSS_ALERT`（立即 `stop` 兜底卡或切出）；
+  - **21.5h 强撤离预警**：活跃卡 `vm_uptime_h >= 21.5` 即触发 `PRE_EVICTION_DRAIN` 预警。

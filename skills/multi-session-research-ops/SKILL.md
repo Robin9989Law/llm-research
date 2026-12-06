@@ -14,7 +14,7 @@ description: >-
 
 - [ ] **模型锁定与建窗查重**：主控（`$ANTIGRAVITY_CONVERSATION_ID`）与远程 GPU 用 `"model": "gemini-4-hydrogen-high"`（**Hydrogen High**）；独立盲审用 `"model": "gemini-4-neon-high"`（**Neon High**）；建窗先 `ListConversations` 查重再 `CreateConversation`。
 - [ ] **强制归档退役老会话**：新开或单/全换会话确认接管后，立即 `UpdateConversation` 设 `"archived": true` 归档老会话（严禁 `DeleteConversation` -> `./references/session_lifecycle_ops.md` §1 与 `(0)`）。
-- [ ] **一键更换全部新会话（`"更换所有会话"` / `"全部换新会话"`）**：按 `./references/session_lifecycle_ops.md` 5 步接力——`ListConversations` 盘点 -> 子智能体 `(h)` 提锚点 -> `send_message` `(i)` 唤醒新同行 -> **“先新后旧”**待新 GPU 接管建 `*/25` 后停旧任务并 `UpdateConversation` 归档老会话。
+- [ ] **一键更换全部新会话（`"更换所有会话"` / `"全部换新会话"`）**：按 `./references/session_lifecycle_ops.md` 5 步接力——`ListConversations` 盘点 -> 子智能体 `(h)` 提锚点 -> `send_message` `(i)` 唤醒新同行 -> **“先新后旧”**待新 GPU 接管建 `*/25` 后停旧任务并 `UpdateConversation` 归档老会话（可用 `scripts/session_rotate.py` 查膨胀、`verify-ids`、`archive` 与 `<=800 B` `anchor`）。
 - [ ] **守住职责边界与 `reviews/*.md` 严格只读**：仅盲审写 `reviews/*.md`，整改写 `reviews/YYYY-MM-DD_*_response.md`；测试审计配合 `@skill:experiment-redline-audit`，硬件执行配合 `@skill:colab-gpu-experiment-ops`：
 
 | 角色 | 专属职责与工具 | 严禁红线 |

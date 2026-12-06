@@ -51,6 +51,9 @@ REQUIRED_MANIFEST_FILES = (
     "scripts/install.sh",
     "scripts/ensure_global_rules.py",
     "scripts/pretool_guardrails.py",
+    "scripts/session_rotate.py",
+    "scripts/code_sha_gate.py",
+    "scripts/cu_ledger.py",
     "scripts/update_plugin.py",
     "global-rules/epistemic-discipline.md",
 )
@@ -927,6 +930,13 @@ def validate_staging_dir(staging: Path) -> None:
         or not guardrails["PreToolUse"]
     ):
         raise RuntimeError("Staging validation failed: invalid hooks.json guardrails structure")
+    pre_inv = guardrails.get("PreInvocation")
+    if pre_inv is not None and (
+        not isinstance(pre_inv, list)
+        or not pre_inv
+        or not all(isinstance(item, dict) and item.get("command") for item in pre_inv)
+    ):
+        raise RuntimeError("Staging validation failed: invalid hooks.json PreInvocation guardrails structure")
 
     agy_bin = shutil.which("agy")
     if agy_bin:

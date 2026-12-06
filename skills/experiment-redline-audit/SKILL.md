@@ -25,7 +25,7 @@ description: >-
 - [ ] **新派全新零先验独立盲审**：大改或触发门禁时按 `rules/AGENTS.md` 新派 `1` 个全新零先验只读 `invoke_subagent`（`research`）直查数据流、提示词、校验器与制表代码（禁复用旧子智能体或主窗直审）。
 - [ ] **按真实实现逐行核对名字**：绝不轻信函数、基线或指标名称，须核对构造输入、分支路由、打分与制表代码（写明 `file:line` 证据 -> `./references/redlines_and_cli_guide.md` §4）。
 - [ ] **信息隔离与零泄露**：推理/校验/重试/路由绝不读取标准答案/参考规范/`oracle`；校准切分与评估集互斥；扫描最终渲染提示词无答案泄露并 `json.loads` 校验内嵌示例；烧卡前断言 `set(baseline_eval_ids) == set(frozen_main_eval_ids)` 与 `unique_src`/SHA-256 一致，不符抛错中止（禁静默 `None`）。
-- [ ] **校验器与双求解器核对**：用篡改输出测盲区；`<think>...</think>` 按嵌套深度（`depth >= 1`）剥离并拦截未闭合截断（含全角/加粗），两阶段 `gen→score` 先剥已输出答案行；合成基准用第二精确求解器交叉核对，`audit_dataset.py` 查重/跨切分泄露/对齐；GPU 评测落盘逐题 `*.jsonl`（非空且等于 `n_eval`）；禁宽泛吞错或静默降级。
+- [ ] **校验器与双求解器核对**：用篡改输出测盲区；`<think>...</think>` 按嵌套深度（`depth >= 1`）剥离并拦截未闭合截断（含全角/加粗），两阶段 `gen→score` 先剥已输出答案行；合成基准用第二精确求解器交叉核对，`audit_dataset.py` 查重/跨切分泄露/对齐；上卡前跑 `scripts/code_sha_gate.py`（`verify`/`ast-scan`）；GPU 评测落盘逐题 `*.jsonl`（非空且等于 `n_eval`）；禁宽泛吞错或静默降级。
 - [ ] **基线公平与截断披露**：核对各基线最终提示词与上下文；白盒探针比同次前向免费基线（logits/熵/margin）并查维度兼容；代数核查安慰剂减法；SOTA 锁官方 SHA 并列汇报；多阶段/重试基线披露 `any_stage_truncation_rate`、分阶段截断率与总 Token 倍率（紧上限截断率 `> 10%` 禁归因方法失效 -> `./references/redlines_and_cli_guide.md` §4）。
 - [ ] **保留集账本与探索期防火墙**：禁偷看测试集调参；事后修补须“修前 vs 修后”并列标探索性并在新切分重验；读写盲测须 `audit_dataset.py --record-holdout` 记入 `.research/holdout_access.jsonl`，`confirm`/`final_eval` 前先 `--check-holdout`（防 `HOLDOUT_CONTAMINATION`）；探索期数字禁入冻结主表（`audit_paper.py claim-hygiene` 排查）。
 - [ ] **显存/KV 与内置全链路探针**：核对 `<= 0.88 * VRAM`、OOM 减半、原子 `--resume`，Colab 按 `@skill:colab-gpu-experiment-ops` 核实真实吞吐；审核确认内置“**一次带回全部失败定位信息**”探针（**零二轮补探原则**）并落盘 `summary*.json`（**缺关键埋点不得放行上卡**），且**测病灶必须自研自验**（4 项同级反例核查 -> `./references/builder_preflight_checklist.md` §9.2）。

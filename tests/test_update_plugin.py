@@ -864,3 +864,13 @@ def test_validate_staging_dir_requires_redline_guardrails_hooks(tmp_path: Path):
     hooks_path.write_text(json.dumps(empty_pre), encoding="utf-8")
     with pytest.raises(RuntimeError, match="guardrails"):
         update_plugin.validate_staging_dir(staging)
+
+    # Empty PreInvocation list -> raises
+    empty_inv = json.loads(json.dumps(hooks_data))
+    empty_inv["llm-research-redline-guardrails"]["PreInvocation"] = []
+    hooks_path.write_text(json.dumps(empty_inv), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="PreInvocation"):
+        update_plugin.validate_staging_dir(staging)
+
+    for script_rel in ("scripts/session_rotate.py", "scripts/code_sha_gate.py", "scripts/cu_ledger.py"):
+        assert script_rel in update_plugin.REQUIRED_MANIFEST_FILES

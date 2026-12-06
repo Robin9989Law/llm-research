@@ -34,8 +34,8 @@ description: >-
 评审签发门禁（`GO_PLAN` / `GO_SMOKE` / `GO_FULL` / `GO_CLOSEOUT` / `CONDITIONAL`）须用模板 `(e)` 实质回答 **4 问**：
 1. **Q1 — 数据与产物真实性**：核验磁盘/`commit SHA` 真实产物与哈希（`GO_PLAN` 适配为前置输入、数据集与“做/不做”边界核对）；
 2. **Q2 — 基线执行与参数等价性**：核验等价预算/上下文/超参（`GO_PLAN` 适配为计划基线公平性与算力预算核对）；
-3. **Q3 — 主张强度与证据对齐**：标明 `EXACT` 或 `NARROWER`（受 `User Ruling` 约束须写明精确降级范围）；
-4. **Q4 — 主动证伪尝试**：至少 `>= 1` 条具体证伪核查，附 `file:line` 与原文引用（`> ...`）或清单 `SHA-256`。
+3. **Q3 — 主张强度与证据对齐**：标明 `EXACT` 或 `NARROWER`（受 `User Ruling` 约束须写明精确降级范围；**正负结论双向适用**，阴性/失败亦须标 `[实现/超参/规模]`，禁升格全称壁垒或大词包装）；
+4. **Q4 — 主动证伪尝试**：至少 `>= 1` 条具体证伪核查，附 `file:line` 与原文引用（`> ...`）或清单 `SHA-256`（转发 `会话 ID / commit SHA / 模型 / 实测数值` 必核对原件）。
 
 - **六步流转骨架**（完整细节见 `./references/session_lifecycle_ops.md` §2）：
   - **Step 1 立题**：主控转想法 -> 盲审按 `@skill:research-novelty-and-framing-audit` 先查后断、原文核对与反证。
@@ -48,6 +48,7 @@ description: >-
   - **结局 A（真破局扩全量）**：跨种子与基线净增益及 `doc_headroom` 达标且诊断灯无塌缩/反伤，才准扩全量；
   - **结局 B（半破撞天花板）**：中间探针改善但终效卡死，**必须立即拆因定位**，严禁靠硬扩 `N` 烧卡碰运气；
   - **结局 C（梯度反伤或底座无余量）**：主/副梯度失衡、高熵噪点或目标底座 `doc_headroom < 10 pp`，立即调档或止损转切高余量任务。
+  - **冻结/转切/换题前置反事实分诊闸**：触发冻结、结局 B/C 转切或撤退前，必须附 `[实现/超参/规模]` 作用域并经 `experiment-redline-audit` 四维反事实分诊（**层位、容量、对齐目标、优化配方**）与 **`已观测事实 / 待排工程假阴性 / 缺失对照`** 三栏摊平；严禁拿单次窄配置失败贴“本质不可行/信息论死结”标签或直接推动“全线冻结/换新题”。
   - **严禁“一次性无门控连跑完 `C1→C2→C3` 全套消融”**——多臂消融默认**逐格回报诊断灯过门控后再起下一臂**。
 - **等待期与 `0-GPU Pre-Sync`**：待审分支保持 `HOLD`，先远端同步跑 `pytest` 与 `--dry-run-scan-only`；若显卡就绪，按 **评审等待期防显卡空转**（[gpu_idle_and_shared_cache.md](../colab-gpu-experiment-ops/references/gpu_idle_and_shared_cache.md)）仅做缓存预热、合成探针（`<= 0.88 * VRAM`）或独立隔离 frozen SHA 目录的 `GO`-locked 上游基线。严禁碰 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁在 `STOP & FIX` 目录续跑；收到 `GO_SMOKE`/`GO_FULL` 立即抢占切回，长等无安全任务即停 `40GB` `A100` 止损。
 
@@ -71,4 +72,4 @@ description: >-
    - **探索小样本快测车道（先测后评、N<=32 收敛前零消耗盲审额度）**：闲置测试卡非 Holdout 探索硬上限 **`N<=32`**，隔离目录与探索种子，**严禁接触 Holdout（防 `HOLDOUT_CONTAMINATION`）、严禁覆写冻结基线或复用 `STOP & FIX` 污染目录**，校验 `0 NaN/Inf` 后上卡先测后评；**探索期具体数值严禁写入冻结正文**；任何 **`N>32`** 扩跑或正式结论必先签 **`GO_SMOKE` / `GO_FULL`**；
    - **轻审车道（省前审）**：边界明确小补丁，跳 Stage-0，跑通 `0-compute` 直接复核；
    - **全套双盲**：核心架构、防泄露、正式 `N>32` 主跑与统计改动。
-3. **省 Token 与换窗底座**：等待期禁 `schedule` 轮询（仅限 GPU `*/25` 与 `PRE_EVICTION_DRAIN`）、模型分级（`research`/`flash_lite` 读、`flash` 改测、`inherit` 终审）与一任务一弃、`~80k–100k` 换窗归档及极简 `send_message` 均严格执行 `rules/AGENTS.md`。
+3. **省 Token 与换窗底座**：等待期禁 `schedule` 轮询（仅限 GPU `*/25` 与 `PRE_EVICTION_DRAIN`）、模型分级（`research`/`flash_lite` 读、`flash` 改测、`inherit` 终审）与一任务一弃、`~80k–100k` 换窗归档、极简 `send_message` 及跨窗转发 `会话 ID / commit SHA / 模型 / 实测数值` 原件核对，均严格执行 `rules/AGENTS.md`。

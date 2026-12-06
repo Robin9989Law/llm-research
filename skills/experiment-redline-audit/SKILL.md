@@ -8,7 +8,7 @@ description: >-
 
 用挑刺的独立审稿人眼光审查实验，绝不能把“代码能跑通”或“正常单元测试全过”当成科学结论成立。通用工作语言、独立零先验 `invoke_subagent` 盲审、省 Token 与“模糊参数不猜填”遵循 `rules/AGENTS.md`。
 
-> 8 项 0 算力自检与探针自研细节见 [references/builder_preflight_checklist.md](./references/builder_preflight_checklist.md)；第 2 步数据/基线/同口径执行细则（§4）、第 3–5 步 `RED->GREEN` 细则、五维泛化披露完整表格与全量 CLI 参数见 [references/redlines_and_cli_guide.md](./references/redlines_and_cli_guide.md)；统计与图表规范见 [references/figure_and_reporting_stats.md](./references/figure_and_reporting_stats.md)；测试模板见 [examples/test_redlines_template.py](./examples/test_redlines_template.py)。
+> 8 项 0 算力自检与探针自研细节见 [references/builder_preflight_checklist.md](./references/builder_preflight_checklist.md)；第 2 步数据/基线/同口径执行细则（§4）、第 3–5 步 `RED->GREEN` 细则、五维泛化披露完整表格、全量 CLI 参数与阴性结果四维反事实分诊检查表（§5）见 [references/redlines_and_cli_guide.md](./references/redlines_and_cli_guide.md)；统计与图表规范见 [references/figure_and_reporting_stats.md](./references/figure_and_reporting_stats.md)；测试模板见 [examples/test_redlines_template.py](./examples/test_redlines_template.py)。
 
 ## 第 0 步：开发前移自检与新方案盲区四问
 
@@ -51,6 +51,7 @@ description: >-
    - **显存/KV 预算与 Colab 衔接**：核对 `<= 0.88 * VRAM`、OOM 减半、原子 `--resume`，多账号 Colab 执行按 `@skill:colab-gpu-experiment-ops`；按实际服务栈核实全网格吞吐。
    - **“一次带回全部失败定位信息”内置探针（零二轮补探原则）**：审核实验脚本须核查单次运行内置轻量探针并落盘 `summary*.json`（分段保真、坍塌/熵、分项损失、接收端敏感度；**缺关键埋点不得放行上卡**），且 **测病灶必须自研自验**（位置对齐、底座同源、防捷径穿透、逐例交叉证伪 4 项同级反例核查详见 `./references/builder_preflight_checklist.md` §9.2）。
    - **标红可疑现象与图表规范**：低基线、合成/公开背离、高截断、伪重复、未校正多重比较、无 TOST 乱写打平；汇报陷阱（`A sig vs B ns`、CI/PI、误差棒重叠、`AUTHOR_INPUT_NEEDED`）与发表级图表标准见 `./references/figure_and_reporting_stats.md`。
+   - **阴性结果反事实分诊与反包装门禁**：遇 `0%` 命中、塌缩或掉点时，未补齐**层位、容量、对齐目标、优化配方**四类反事实对照前，禁贴“本质不可行/天然排斥/信息论死结”标签，强制按 **`已观测事实 / 待排工程假阴性 / 缺失对照`** 三栏汇报并限定 `[实现/超参/规模]` 作用域（检查表与模板见 `./references/redlines_and_cli_guide.md` §5）。
 
 ## 第 3 步：轻量“先红后绿（RED->GREEN）”反例测试
 
@@ -59,7 +60,7 @@ description: >-
 ## 第 4 步：结构化放行 / 拦截交付物
 
 按 `./references/redlines_and_cli_guide.md` §2 简明交付（签发前须按 `rules/AGENTS.md` 经全新零先验只读 `invoke_subagent` 独立核查）：
-1. **结论**：`GO`、`CONDITIONAL (reframe claims)` 或 `STOP & FIX`；2. **P0/P1 清单**（含 `file:line` 与对主张影响）；3. **实测命令与输出**；4. **0 算力优先修复顺序**；5. **`五维泛化性披露表`**（`model_family`、`architecture`、`scale`、`task`、`deployment`，未测一律标 `未知 (unknown)`）；6. **Notion 同步**（如已配置）。
+1. **结论**：`GO`、`CONDITIONAL (reframe claims)` 或 `STOP & FIX`（遇受挫/阴性结果建议冻结或换题前，必附四维反事实分诊与 **`已观测事实 / 待排工程假阴性 / 缺失对照`** 三栏）；2. **P0/P1 清单**（含 `file:line` 与对主张影响）；3. **实测命令与输出**；4. **0 算力优先修复顺序**；5. **`五维泛化性披露表`**（`model_family`、`architecture`、`scale`、`task`、`deployment`，未测一律标 `未知 (unknown)`；**正负结论双向适用**，阴性/失败结论亦须标 `[实现/超参/规模]`）；6. **Notion 同步**（如已配置）。
 
 ## 第 5 步：成稿与产出收口门禁
 

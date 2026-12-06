@@ -690,3 +690,33 @@ def test_pre_registered_decision_tree_blind_spot_and_per_cell_gating():
         "立即停表止损并转切高余量任务",
     ):
         assert token in colab_text, f"Missing '{token}' in {COLAB_SKILL_PATH}"
+
+
+def test_multi_session_anti_overgeneralization_triage_and_fact_fields():
+    skill_text = SKILL_PATH.read_text(encoding="utf-8")
+    handoff_text = HANDOFF_PATH.read_text(encoding="utf-8")
+
+    # SKILL.md budgets & gates
+    fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", skill_text, flags=re.DOTALL)
+    assert fm_match is not None
+    assert len(fm_match.group(2).encode("utf-8")) <= 13500
+    for token in (
+        "正负结论双向适用",
+        "[实现/超参/规模]",
+        "冻结/转切/换题前置反事实分诊闸",
+        "层位、容量、对齐目标、优化配方",
+        "已观测事实 / 待排工程假阴性 / 缺失对照",
+        "全线冻结/换新题",
+        "会话 ID / commit SHA / 模型 / 实测数值",
+    ):
+        assert token in skill_text, f"Missing '{token}' in {SKILL_PATH}"
+
+    # handoff_templates.md (e) and (f) scoped & 3-column triage reminders
+    sec_e = _extract_section(handoff_text, "(e)")
+    sec_f = _extract_section(handoff_text, "(f)")
+    for sec_name, sec in (("(e)", sec_e), ("(f)", sec_f)):
+        assert "[实现/超参/规模]" in sec, sec_name
+        assert "层位" in sec and "容量" in sec and "对齐目标" in sec and "优化配方" in sec, sec_name
+        assert "已观测事实" in sec and "待排工程假阴性" in sec and "缺失对照" in sec, sec_name
+    assert "正负结论双向适用" in sec_e
+    assert "全线冻结/换新题" in sec_f

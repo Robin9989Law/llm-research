@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RULES_PATH = REPO_ROOT / "rules" / "AGENTS.md"
+GLOBAL_RULE_PATH = REPO_ROOT / "global-rules" / "epistemic-discipline.md"
 NOVELTY_SKILL_PATH = REPO_ROOT / "skills" / "research-novelty-and-framing-audit" / "SKILL.md"
 AUDIT_TEMPLATES_PATH = (
     REPO_ROOT / "skills" / "research-novelty-and-framing-audit" / "references" / "audit_templates.md"
@@ -174,3 +175,57 @@ def test_novelty_audit_scope_hygiene_and_no_state_machine_bloat():
         assert "iph advance" not in doc
         assert "workflow_state.json" not in doc
         assert ".workflow_stop.lock" not in doc
+
+
+def test_global_rule_and_agents_anti_overgeneralization_triage_and_fact_fields():
+    global_rule = _read(GLOBAL_RULE_PATH)
+    rules_text = _read(RULES_PATH)
+
+    # global-rules/epistemic-discipline.md budget & 4 hard guardrails
+    assert len(GLOBAL_RULE_PATH.read_bytes()) <= 2200
+    for token in (
+        "会话 ID",
+        "commit SHA",
+        "模型名称",
+        "文件实测数值",
+        "原件",
+        "[具体实现/超参/规模]",
+        "普遍规律/信息论死结/天然壁垒/必然瓶颈",
+        "可修工程假阴性",
+        "全线冻结/换新题",
+        "已观测事实 / 待排工程假阴性 / 缺失对照",
+    ):
+        assert token in global_rule, f"Missing '{token}' in global-rules/epistemic-discipline.md"
+
+    # rules/AGENTS.md symmetric negative scoping, counterfactual triage gate & fact-field verification
+    assert len(RULES_PATH.read_bytes()) <= 10240
+    for token in (
+        "负向结论对称限域",
+        "[实现/超参/规模]",
+        "冻结/换题前置反事实分诊闸",
+        "层位、容量、对齐目标、优化配方",
+        "已观测事实 / 待排工程假阴性 / 缺失对照",
+        "本质不可行",
+        "全线冻结/换新题",
+        "会话 ID",
+        "commit SHA",
+        "模型名",
+        "文件实测数值",
+    ):
+        assert token in rules_text, f"Missing '{token}' in rules/AGENTS.md"
+
+
+def test_novelty_skill_counterfactual_triage_before_freeze_or_pivot():
+    skill = _read(NOVELTY_SKILL_PATH)
+    assert "### 2.1b" in skill
+    assert "## 第三步" in skill
+    assert "## 第四步" in skill
+    for token in (
+        "experiment-redline-audit",
+        "层位/容量/对齐目标/优化配方",
+        "已观测事实 / 待排工程假阴性 / 缺失对照",
+        "全线冻结 / 换新题",
+        "天然壁垒 / 信息论死结",
+        "[实现/超参/规模]",
+    ):
+        assert token in skill, f"Missing '{token}' in research-novelty-and-framing-audit/SKILL.md"

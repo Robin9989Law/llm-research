@@ -346,9 +346,14 @@ Reviewer Archive (只读原件): `<reviews/YYYY-MM-DD_<stage>_review.md>`
    - `eval_manifest.set_sha256`: `<sha256>` | `content_manifest.set_sha256`: `<sha256>`（Stage-0 填输入数据集/方案哈希或 N/A）
 2. Q2 基线执行与参数等价性 (Baseline Execution/Config Parity; Stage-0 适配为基线公平性与预算核对):
    - 对照基线、提示预算、超参或 Stage-0 算力预算等价性核验结论：`<verified_parity_details>`
-3. Q3 主张强度与证据对齐 (Claim-Strength Alignment):
+3. Q3 主张强度与证据对齐 (Claim-Strength Alignment; 正负结论双向适用):
    - 对齐结论：`EXACT` | `NARROWER`
+   - 作用域标签（正负结论均须写明 `[实现/超参/规模]`，单实现失败禁升格为全称壁垒或信息论死结）：`<[implementation/hyperparams/scale]>`
    - 若为 `NARROWER` 或受限签收，明确写明降级后边界：`<exact_narrowed_claim_boundary>`
+   - 若触发冻结、降级或建议换题，必填反事实分诊（层位 / 容量 / 对齐目标 / 优化配方）与三栏摊平：
+     - 已观测事实：`<scoped_facts_with_exact_metrics>`
+     - 待排工程假阴性：`<layer_capacity_alignment_recipe_checks_pending>`
+     - 缺失对照：`<missing_counterfactual_controls_before_freeze_or_pivot>`
 4. Q4 主动证伪尝试 (Falsification Attempt, >= 1 次):
    - 证伪目标：`<what_redline_or_assumption_was_tested>`
    - 精确锚点：`file:line` `<path/to/file>:<line>`（或 manifest `SHA-256: <hash>`）
@@ -392,6 +397,7 @@ Edit Status: `FROZEN` | GPU Status: `HOLD`
 
 3. 影响边界:
    - 受影响主张/指标/阶段：`<exact_metrics_claims_and_stages_affected>`
+   - 局部作用域与三栏摊平（反事实分诊：层位 / 容量 / 对齐目标 / 优化配方；未排净前禁推全线冻结/换新题）：`[实现/超参/规模]: <scope>` | 已观测事实: `<...>` | 待排工程假阴性: `<...>` | 缺失对照: `<...>`
    - 是否触及不可豁免实证红线（`data leakage` / `fabricated/altered metrics` / `invalid statistical口径` / `undisclosed truncation or limitations`）：`<YES_BLOCKED_FROM_USER_RULING | NO>`
 
 4. 三选一收口路径:

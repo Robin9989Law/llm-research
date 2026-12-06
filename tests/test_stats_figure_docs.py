@@ -269,3 +269,34 @@ def test_ssot_layer3_contracts_for_redline_novelty_and_colab_handoff():
         "停跑清单",
     ):
         assert token in gpu_cache, f"Missing F-03 token '{token}' in {GPU_CACHE_DOC.name}"
+
+
+def test_redline_audit_negative_counterfactual_triage_and_bidirectional_disclosure():
+    redline_skill = REDLINE_SKILL.read_text(encoding="utf-8")
+    redlines_cli = REDLINES_CLI_DOC.read_text(encoding="utf-8")
+
+    for token in (
+        "阴性结果反事实分诊与反包装门禁",
+        "层位、容量、对齐目标、优化配方",
+        "已观测事实 / 待排工程假阴性 / 缺失对照",
+        "正负结论双向适用",
+        "[实现/超参/规模]",
+        "./references/redlines_and_cli_guide.md",
+        "§5",
+    ):
+        assert token in redline_skill, f"Missing '{token}' in {REDLINE_SKILL.name}"
+
+    for token in (
+        "阴性结果四维反事实分诊检查表与三栏汇报模板",
+        "正负结论双向适用",
+        "[实现/超参/规模]",
+        "层位（Layer）",
+        "容量（Capacity）",
+        "对齐目标（Alignment Objective）",
+        "优化配方（Optimization Recipe）",
+        "已观测事实",
+        "待排工程假阴性",
+        "缺失对照",
+        "全线冻结 / 换新题",
+    ):
+        assert token in redlines_cli, f"Missing '{token}' in {REDLINES_CLI_DOC.name}"

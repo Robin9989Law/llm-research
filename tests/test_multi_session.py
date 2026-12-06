@@ -937,3 +937,35 @@ def test_immediate_model_cache_prepull_upon_gpu_acquisition_across_ops():
         "任何一张卡一抢到手，不管后续指令是否已到，第一时间就地预拉模型缓存，绝不干等空载被系统回收",
     ):
         assert token in sec_c, f"Missing '{token}' in handoff_templates.md (c)"
+
+
+def test_all_six_skills_scenario_checklists_budgets_and_nit01():
+    caps = (
+        (SKILL_PATH, 10000),
+        (REDLINE_SKILL_PATH, 9200),
+        (COLAB_SKILL_PATH, 8300),
+        (NOVELTY_SKILL_PATH, 7900),
+        (WRITING_SKILL_PATH, 8500),
+        (MOCK_REVIEW_SKILL_PATH, 6500),
+    )
+    total_body_bytes = 0
+    for path, cap in caps:
+        text = path.read_text(encoding="utf-8")
+        fm_match = re.match(r"^---\n(.*?)\n---\n(.*)", text, flags=re.DOTALL)
+        assert fm_match is not None, f"Missing frontmatter in {path}"
+        body = fm_match.group(2)
+        body_bytes = len(body.encode("utf-8"))
+        total_body_bytes += body_bytes
+        assert body_bytes <= cap, f"{path.parent.name} body {body_bytes} B exceeded {cap} B"
+
+        scene_headings = re.findall(r"^## .*场景 ", body, flags=re.MULTILINE)
+        assert len(scene_headings) >= 3, f"{path.parent.name} expected >= 3 scenario headings, got {len(scene_headings)}"
+
+        checklist_items = re.findall(r"^- \[ \] ", body, flags=re.MULTILINE)
+        assert len(checklist_items) >= 10, f"{path.parent.name} expected >= 10 checklist items, got {len(checklist_items)}"
+
+    assert total_body_bytes <= 49500, f"Total SKILL.md body bytes {total_body_bytes} B exceeded 49500 B"
+
+    novelty_text = NOVELTY_SKILL_PATH.read_text(encoding="utf-8")
+    assert "../experiment-redline-audit/references/redlines_and_cli_guide.md" in novelty_text
+    assert "`experiment-redline-audit` `§5`" not in novelty_text
